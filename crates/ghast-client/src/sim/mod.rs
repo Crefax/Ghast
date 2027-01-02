@@ -1095,6 +1095,33 @@ pub(crate) fn sane_motion(v: [f64; 3]) -> bool {
     false
 }
 
+/// The fastest flying speed taken from the server (0.05 is normal, speed commands go up to 10): the
+/// sprinting flight it ends in, about 22 times that a tick, still sweeps a box a tick can visit
+/// ([`sane_motion`]).
+const FLYING_SPEED_LIMIT: f32 = 16.0;
+
+/// `a` with its flying speed within [`FLYING_SPEED_LIMIT`] (the normal one for a NaN).
+pub(crate) fn sane_abilities(mut a: Abilities) -> Abilities {
+    a.flying_speed = if a.flying_speed.is_nan() {
+        Abilities::default().flying_speed
+    } else {
+        a.flying_speed
+            .clamp(-FLYING_SPEED_LIMIT, FLYING_SPEED_LIMIT)
+    };
+    a
+}
+
+/// The acceleration power of a fireball within what its flight can be followed with (0.1 is
+/// normal): it ends at about 19 times that a tick, and every block on the way is visited.
+#[cfg(ghast_modern)]
+pub(crate) fn sane_power(power: f64) -> f64 {
+    if power.is_nan() {
+        0.0
+    } else {
+        power.clamp(-50.0, 50.0)
+    }
+}
+
 /// `v`, or no motion when it is not a [`sane_motion`].
 #[cfg(ghast_modern)]
 pub(crate) fn sane_or_still(v: [f64; 3]) -> [f64; 3] {

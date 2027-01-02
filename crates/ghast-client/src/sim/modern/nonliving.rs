@@ -354,10 +354,11 @@ impl ModernSim {
             }
             cb::id::SET_PROJECTILE_POWER => {
                 let p: cb::SetProjectilePower = raw.decode_as()?;
+                let power = crate::sim::sane_power(p.acceleration_power);
                 if let Some(en) = n.map.get_mut(&p.id) {
                     match en.projectile() {
-                        Some(s) => s.set_acceleration_power(p.acceleration_power),
-                        None => en.power = Some(p.acceleration_power),
+                        Some(s) => s.set_acceleration_power(power),
+                        None => en.power = Some(power),
                     }
                 }
             }

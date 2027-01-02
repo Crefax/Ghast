@@ -233,6 +233,7 @@ impl<S: Sim> Engine<S> {
                 }
             }
             Inbound::Abilities(a) => {
+                let a = crate::sim::sane_abilities(a);
                 c.abilities = a;
                 c.pose.flying = a.flying();
                 sim.abilities(a);

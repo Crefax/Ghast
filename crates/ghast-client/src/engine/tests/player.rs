@@ -793,6 +793,43 @@ fn a_respawn_keeps_the_scaled_box() {
     }
 }
 
+/// A flying speed no server means (its sweep would hold the thread) is limited, not a number is
+/// the normal one; the fastest that plugins set stays as it is.
+#[test]
+fn a_wild_flying_speed_is_limited() {
+    for v in all_versions() {
+        for (speed, kept) in [
+            (1.0e9, 16.0),
+            (f32::NEG_INFINITY, -16.0),
+            (f32::NAN, 0.05),
+            (10.0, 10.0),
+            (0.05, 0.05),
+        ] {
+            let mut e = joined(v);
+            place(&mut e);
+            e.handle(Inbound::Abilities(crate::common::Abilities {
+                flags: 6,
+                flying_speed: speed,
+                ..Default::default()
+            }));
+            assert_eq!(e.core.abilities.flying_speed, kept, "{v:?} {speed}");
+            for _ in 0..40 {
+                tick(&mut e, |ctx| {
+                    ctx.set_controls(Controls {
+                        forward: true,
+                        jump: true,
+                        sprint: true,
+                        ..Controls::default()
+                    });
+                });
+            }
+            let p = e.core.pose.pos;
+            let far = [p.x, p.y, p.z].iter().all(|c| c.abs() < 1.0e5);
+            assert!(far, "{v:?} {speed}: {p:?}");
+        }
+    }
+}
+
 /// A motion no server means (not finite, or thousands of blocks per tick on two axes, whose sweep
 /// would hold the thread) is ignored: the player keeps its own and the tick goes on. What a
 /// cannon can do stays. The packets that carry one: the explosion's floats before 26.x (their

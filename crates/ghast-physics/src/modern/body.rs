@@ -149,12 +149,16 @@ pub(crate) fn degrees(radians: f64) -> f32 {
 
 /// `Projectile.lerpRotation(rotO, rot)`: the old angle brought within 180 of the new one, then
 /// `Mth.lerp(0.2F, rotO, rot)`.
+/// (Bounded: vanilla's loops never end on an angle so large that a turn does not change it.)
 pub(crate) fn lerp_rotation(mut o: f32, r: f32) -> f32 {
-    while r - o < -180.0 {
+    let mut n = 0;
+    while r - o < -180.0 && n < 1024 {
         o -= 360.0;
+        n += 1;
     }
-    while r - o >= 180.0 {
+    while r - o >= 180.0 && n < 1024 {
         o += 360.0;
+        n += 1;
     }
     o + 0.2 * (r - o)
 }

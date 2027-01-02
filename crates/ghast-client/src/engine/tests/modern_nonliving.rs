@@ -445,3 +445,81 @@ fn nonliving_physics_only_with_the_interest() {
     let p = run(true);
     assert!(p[1] < 66.0 && p[0] == 4.5 && p[2] == 4.5, "{p:?}");
 }
+
+/// A server's wild numbers do not hold the thread: a fireball with a huge (or no) power still flies
+/// with one the block search can follow, and an arrow set far away with a huge yaw ticks on (the
+/// turns of vanilla's `lerpRotation` would never end). A power a plugin sets stays.
+#[test]
+fn wild_projectile_numbers_end_the_tick() {
+    use bytes::BufMut;
+    use ghast_protocol::codec::McWrite;
+    use proto::play::clientbound::id;
+    let ty = |name: &str| {
+        let types = data::entities::entity_types();
+        i32::from(types.iter().find(|t| t.name.ends_with(name)).unwrap().id)
+    };
+    let spawn = |e: &mut Engine<Box<dyn Sim>>, ty: i32| {
+        let mut b = bytes::BytesMut::new();
+        b.put_u8(50);
+        b.put_u128(9);
+        b.put_varint(ty);
+        for v in [4.5f64, 90.0, 4.5] {
+            b.put_f64(v);
+        }
+        b.put_bytes(0, 5);
+        let raw = RawPacket::new(id::SPAWN_ENTITY, b.freeze());
+        e.sim.world_packet(&raw).unwrap();
+    };
+    let world = || {
+        let mut e = engine(GAME);
+        e.sim.set_entities(crate::client::entity_config(
+            crate::Interests::ENTITY_TRACKING,
+            GAME.caps(),
+        ));
+        e.sim.set_entity_physics(true);
+        load(&mut e, 0, 0);
+        e
+    };
+    let teleport = |e: &mut Engine<Box<dyn Sim>>, pos: [f64; 3], motion: [f64; 3], yaw: f32| {
+        let mut b = bytes::BytesMut::new();
+        b.put_u8(50);
+        for v in pos.into_iter().chain(motion) {
+            b.put_f64(v);
+        }
+        b.put_f32(yaw);
+        b.put_f32(0.0);
+        b.put_i32(0);
+        b.put_u8(0);
+        let raw = RawPacket::new(id::ENTITY_TELEPORT, b.freeze());
+        e.sim.world_packet(&raw).unwrap();
+    };
+    let at = |e: &Engine<Box<dyn Sim>>| e.sim.entities().unwrap().get(50).unwrap().position();
+    for (power, first) in [(2.0, 1.9), (1.0e300, 47.5), (f64::NAN, 0.0)] {
+        let mut e = world();
+        let mut pose = e.core.pose;
+        spawn(&mut e, ty("small_fireball"));
+        teleport(&mut e, [4.5, 90.0, 4.5], [0.0, 0.01, 0.0], 0.0);
+        let mut b = bytes::BytesMut::new();
+        b.put_u8(50);
+        b.put_f64(power);
+        let raw = RawPacket::new(id::SET_PROJECTILE_POWER, b.freeze());
+        e.sim.world_packet(&raw).unwrap();
+        e.sim.tick_entities(&mut pose);
+        let y = at(&e)[1];
+        assert!((y - 90.0 - first).abs() < 0.2, "power {power}: {y}");
+        for _ in 0..20 {
+            e.sim.tick_entities(&mut pose);
+        }
+    }
+    for yaw in [1.0e30, f32::INFINITY, f32::NAN] {
+        let mut e = world();
+        let mut pose = e.core.pose;
+        spawn(&mut e, ty("arrow"));
+        e.sim.tick_entities(&mut pose);
+        teleport(&mut e, [4.5, 250.0, 4.5], [0.3, 0.1, 0.2], yaw);
+        for _ in 0..20 {
+            e.sim.tick_entities(&mut pose);
+        }
+        assert!(at(&e)[1] > 200.0, "{yaw}: {:?}", at(&e));
+    }
+}
