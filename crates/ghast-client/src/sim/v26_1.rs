@@ -22,6 +22,10 @@ pub(crate) const TEAM_LAYOUT: super::teams::TeamLayout =
 /// `LivingEntity.setPosToBed` needs a bed and uses its sleep height (26.3); else the block's
 /// centre + 0.6875 wherever the sleeping position is (oracle `sleep_no_bed`).
 pub(crate) const SLEEP_ON_BED_ONLY: bool = false;
+/// `ShelfBlock.useItemOn` on the client: `SUCCESS` (26.3+ `CONSUME`).
+pub(crate) const SHELF_SWINGS: bool = true;
+/// `CampfireBlock.useItemOn` takes shovels (26.3+ `#douses_campfires`).
+pub(crate) const SHOVELS_DOUSE: bool = false;
 /// The `add_entity_motion` packet id (26.4+; none here).
 pub(crate) const ADD_ENTITY_MOTION: Option<i32> = None;
 

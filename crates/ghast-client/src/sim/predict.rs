@@ -89,10 +89,19 @@ pub(crate) struct PlaceQuery<'a> {
     pub hit_y: f64,
     /// The clicking hand's stack (1.8: the main hand).
     pub held: Option<&'a ghast_inventory::Stack>,
+    /// The off hand clicks (26.x: a block's use without an item is the main hand's alone).
+    #[cfg_attr(not(ghast_modern), allow(dead_code))]
+    pub off_hand: bool,
+    /// The off hand's stack (26.x: a respawn anchor leaves the click to the fuel there).
+    #[cfg_attr(not(ghast_modern), allow(dead_code))]
+    pub off_stack: Option<&'a ghast_inventory::Stack>,
     /// Sneaking.
     pub sneaking: bool,
-    /// Either hand holds something (1.12: sneaking skips the block's activation then).
-    #[cfg_attr(not(feature = "v1_12_2"), allow(dead_code))]
+    /// Either hand holds something (1.12+: sneaking skips the block's activation then).
+    #[cfg_attr(
+        not(any(feature = "v1_12_2", feature = "v1_16_5", ghast_modern)),
+        allow(dead_code)
+    )]
     pub any_item: bool,
     /// The local game mode.
     pub game_mode: crate::common::GameMode,
@@ -128,10 +137,13 @@ pub(crate) struct PlaceRules {
     /// The taken click starts the hand's item use (1.16.5: a food block item that could not be
     /// placed is eaten, `BlockItem.useOnBlock`).
     pub starts_use: bool,
-    /// The clicked block's own use passes for this click although the block activates on
-    /// others (26.x: a bell hit off its ring spot): the click goes on to the held item as on
-    /// a block without a use.
+    /// The clicked block's own use passes for this click, whatever
+    /// [`crate::BlockQuery::activates`] says (26.x: a bell hit off its ring spot, any block without
+    /// a use): the click goes on to the held item.
     pub block_passes: bool,
+    /// The answer is the clicked block's own (26.x), not the held item's: a cooling stack and an
+    /// off hand after an undecided main hand get it too.
+    pub by_block: bool,
 }
 
 /// A hand's item use in the air ([`super::Sim::air_use`]): `interactItem` after its packet, the

@@ -178,10 +178,12 @@ impl ModernSim {
         })
     }
 
-    /// [`crate::sim::Sim::place_rules`] of 26.x: decides a plain block item placement
+    /// [`crate::sim::Sim::place_rules`] of 26.x: a click beyond the world border (`useItemOn`
+    /// answers `FAIL` before its packet); the clicked block's own use ([`super::block_use`]);
+    /// of the items' uses on it the block items `useOn` does not place (lily pads and frogspawn,
+    /// any in adventure mode), the food ones that cannot go there, and a plain block item placement
     /// that an entity's box (the player's own included) is in the way of: `BlockItem.place`
-    /// answers `FAIL` (the packet is sent, no swing, no item use in the air); and a click beyond
-    /// the world border (`useItemOn` answers `FAIL` before its packet).
+    /// answers `FAIL` (the packet is sent, no swing, no item use in the air).
     #[cold]
     #[inline(never)]
     pub(super) fn modern_place_rules(
@@ -196,14 +198,76 @@ impl ModernSim {
                 ..crate::sim::predict::PlaceRules::default()
             };
         }
-        let clicked = self.world.block_state(q.pos.x, q.pos.y, q.pos.z);
-        // VaultBlock.useItemOn: an active vault takes any item (SUCCESS_SERVER: the server swings)
-        if q.held.is_some() && !q.sneaking && clicked.is_some_and(active_vault) {
+        let at = |p: BlockPos| {
+            self.world
+                .block_state(p.x, p.y, p.z)
+                .unwrap_or(BlockState::AIR)
+        };
+        let click = super::block_use::Click {
+            state: at(q.pos),
+            pos: q.pos,
+            face: q.face,
+            hit: [f64::from(q.cursor[0]), q.hit_y, f64::from(q.cursor[2])],
+            held: q.held,
+            off_hand: q.off_hand,
+            off_stack: q.off_stack,
+            may_build: q.game_mode != crate::common::GameMode::Adventure,
+            creative: q.game_mode == crate::common::GameMode::Creative,
+            hungry: (0..20).contains(&q.food),
+        };
+        // isSecondaryUseActive with something in a hand: the block is not asked.
+        if !(q.sneaking && q.any_item) {
+            use super::block_use::BlockUse;
+            let answer = super::block_use::block_use(&click, &at, &|| self.waxed_sign(q.pos));
+            if answer != BlockUse::Pass {
+                return crate::sim::predict::PlaceRules {
+                    block_packet: Some(true),
+                    used: Some(true),
+                    no_swing: answer == BlockUse::Silent,
+                    by_block: true,
+                    ..crate::sim::predict::PlaceRules::default()
+                };
+            }
+        }
+        // The block passed: the held item's own use on it.
+        let item = q
+            .held
+            .and_then(|s| super::data::Item::from_id(u16::try_from(s.id()).ok()?));
+        let passes = crate::sim::predict::PlaceRules {
+            block_packet: Some(true),
+            used: Some(false),
+            block_passes: true,
+            ..crate::sim::predict::PlaceRules::default()
+        };
+        // ItemStack.useOn: nothing is placed in adventure mode without `can_place_on`.
+        let can_place_on = || {
+            let ty = super::proto::types::SlotComponentType::CAN_PLACE_ON.0;
+            q.held
+                .and_then(|s| s.components())
+                .is_some_and(|c| c.get(ty).is_some())
+        };
+        if !click.may_build && item.is_some_and(|i| i.block().is_some()) && !can_place_on() {
+            return passes;
+        }
+        // PlaceOnWaterBlockItem.useOn passes: `use` places it.
+        if item.is_some_and(|i| matches!(i.name(), "lily_pad" | "frogspawn")) {
+            return passes;
+        }
+        // BlockItem.useOn: a food block item that cannot go there is eaten (CONSUME, the use
+        // started) or, not hungry, fails (the click ends).
+        let in_height = |p: BlockPos| {
+            let l = &self.player.level;
+            p.y >= l.min_y && p.y < l.min_y + l.height
+        };
+        if click.may_build
+            && super::block_use::food_placement(&click, &at, in_height) == Some(false)
+        {
             return crate::sim::predict::PlaceRules {
-                block_packet: Some(true),
-                used: Some(true),
+                used: Some(click.hungry),
                 no_swing: true,
-                ..crate::sim::predict::PlaceRules::default()
+                starts_use: click.hungry,
+                ends: !click.hungry,
+                ..passes
             };
         }
         let p = crate::sim::predict::PlaceSent {
@@ -221,44 +285,39 @@ impl ModernSim {
         };
         match self.plain_target(&p) {
             Some((_, _, true)) => crate::sim::predict::PlaceRules {
-                air_use_unknown: false,
-                block_packet: Some(true),
-                used: Some(false),
-                no_swing: false,
                 ends: true,
-                starts_use: false,
-                block_passes: false,
+                ..passes
             },
             _ => crate::sim::predict::PlaceRules {
-                // (a vault does nothing for an empty hand)
-                block_passes: clicked.is_some_and(|s| {
-                    active_vault(s)
-                        || (s.block() == super::data::Block::BELL
-                            && !bell_rings(s, q.face, q.hit_y))
-                }),
+                block_passes: true,
                 ..crate::sim::predict::PlaceRules::default()
             },
         }
     }
+
+    /// `SignBlockEntity.isWaxed` (`false` without the block entity's data).
+    fn waxed_sign(&self, pos: BlockPos) -> bool {
+        match self.world.block_entity(pos.x, pos.y, pos.z) {
+            // a byte tag of that name that is not 0
+            Some(ghast_world::BlockEntity::Nbt { nbt, .. }) => nbt
+                .windows(12)
+                .any(|w| w.starts_with(b"\x01\x00\x08is_waxed") && w[11] != 0),
+            _ => false,
+        }
+    }
 }
 
-/// A vault that takes a key now (`VaultState.ACTIVE`).
-fn active_vault(s: BlockState) -> bool {
-    use super::data::{Block, Property};
-    s.block() == Block::VAULT && s.get(Property::VaultState) == Some("active")
-}
-
-/// Whether a right click with an item in the hand activates the block
-/// ([`BlockQuery::activates`]).
+/// Whether a right click with an item in the hand may activate the block
+/// ([`BlockQuery::activates`]; the hands ask [`super::block_use::block_use`]).
 pub(super) fn activates(s: BlockState) -> bool {
-    activates_1_16(s.block().name()) || active_vault(s)
+    activates_1_16(s.block().name()) || super::block_use::takes_clicks(s)
 }
 
 /// `BellBlock.useWithoutItem` (`onHit` with `isProperHit`): a click rings the bell (SUCCESS)
 /// on a side face, at the client's own `double` hit height `hit_y` up to `0.8124F`, on the
 /// facing's axis for a floor bell, across it for a wall bell, any side for a ceiling bell;
 /// anything else passes (the held item's `useOn` follows).
-fn bell_rings(s: BlockState, face: crate::common::Face, hit_y: f64) -> bool {
+pub(super) fn bell_rings(s: BlockState, face: crate::common::Face, hit_y: f64) -> bool {
     use super::data::Property;
     use crate::common::Face;
     if matches!(face, Face::Down | Face::Up) || hit_y > f64::from(0.8124f32) {

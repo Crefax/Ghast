@@ -1,0 +1,387 @@
+//! What a right click on a block does before the held item's own use, on 26.x: the oracle's table
+//! (`tests/golden/<version>/block_use.jsonl.gz`, the real `MultiPlayerGameMode.useItemOn`) against
+//! `Sim::place_rules`, then whole clicks through the use key.
+
+use super::*;
+use crate::sim::predict::PlaceQuery;
+use serde_json::Value;
+use std::io::BufRead;
+
+/// The held items of a `block` line, in its order.
+const HELD: [&str; 14] = [
+    "",
+    "stone",
+    "stick",
+    "bone_meal",
+    "ink_sac",
+    "honeycomb",
+    "oak_hanging_sign",
+    "iron_axe",
+    "flint_and_steel",
+    "lava_bucket",
+    "glowstone",
+    "white_candle",
+    "book",
+    "dandelion",
+];
+
+/// The clicked block: nothing but air around it, the floor is out of reach.
+const AT: BlockPos = BlockPos::new(8, 100, 8);
+
+#[derive(Clone, Copy)]
+struct Case<'a> {
+    held: Option<&'a ghast_inventory::Stack>,
+    off: Option<&'a ghast_inventory::Stack>,
+    off_hand: bool,
+    mode: GameMode,
+    food: i32,
+}
+
+/// The oracle's letter of a click: what the block answers, `E` / `F` / `P` for a food block item.
+fn letter(e: &Engine<Box<dyn Sim>>, c: Case<'_>, hit: [i64; 3]) -> char {
+    let face = crate::common::Face::from_id(hit[0] as i8).unwrap();
+    let (a, b) = ((hit[1] as f64 + 0.5) / 16.0, (hit[2] as f64 + 0.5) / 16.0);
+    let [x, y, z] = match hit[0] {
+        0 => [a, 0.0, b],
+        1 => [a, 1.0, b],
+        2 => [a, b, 0.0],
+        3 => [a, b, 1.0],
+        4 => [0.0, b, a],
+        _ => [1.0, b, a],
+    };
+    let r = e.sim.place_rules(&PlaceQuery {
+        pos: AT,
+        face,
+        cursor: [x as f32, y as f32, z as f32],
+        hit_y: y,
+        held: c.held,
+        off_hand: c.off_hand,
+        off_stack: if c.off_hand { c.held } else { c.off },
+        sneaking: false,
+        any_item: c.held.is_some() || c.off.is_some(),
+        game_mode: c.mode,
+        yaw: 0.0,
+        food: c.food,
+    });
+    match (r.by_block, r.used) {
+        (true, _) if r.no_swing => 'C',
+        (true, _) => 'S',
+        _ if r.starts_use => 'E',
+        _ if r.ends => 'F',
+        (_, Some(false)) => 'P',
+        // the item's own use on the block, which the rules leave to the hands
+        _ => '?',
+    }
+}
+
+fn replay(v: GameVersion, label: &str) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/golden")
+        .join(label)
+        .join("block_use.jsonl.gz");
+    let file = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let lines = std::io::BufReader::new(flate2::read::GzDecoder::new(file)).lines();
+    let mut e = modern(v);
+    let set = |e: &mut Engine<Box<dyn Sim>>, p: BlockPos, s: u16| {
+        e.sim.world_packet(&block_update(v, p, s)).unwrap();
+    };
+    let stack = |name: &str| {
+        (!name.is_empty()).then(|| ghast_inventory::Stack::new(modern_item(v, name), 1, 0))
+    };
+    let held = HELD.map(stack);
+    let glowstone = stack("glowstone");
+    let (up, down) = (BlockPos::new(8, 101, 8), BlockPos::new(8, 99, 8));
+    let (water, stone, farmland) = (state(v, "water"), state(v, "stone"), state(v, "farmland"));
+    let main = Case {
+        held: None,
+        off: None,
+        off_hand: false,
+        mode: GameMode::Survival,
+        food: 20,
+    };
+    let (mut n, mut bad) = (0, Vec::new());
+    let mut kinds = [0; 4];
+    let mut replaceable = String::new();
+    for line in lines {
+        let l: Value = serde_json::from_str(&line.unwrap()).unwrap();
+        let results = || l["results"].as_str().unwrap().chars();
+        let mut check = |ours: char, vanilla: char, what: String| {
+            n += 1;
+            // (the client swings neither for the server's swing nor for a consumed click)
+            let vanilla = if vanilla == 's' { 'C' } else { vanilla };
+            if ours != vanilla {
+                bad.push(format!("{what}: ours {ours}, vanilla {vanilla}"));
+            }
+        };
+        // a block line and an item line ask for the block's answer alone
+        let block_only = |c: char| if "SC".contains(c) { c } else { 'P' };
+        match l["type"].as_str().unwrap() {
+            "block" => {
+                kinds[0] += 1;
+                for (i, s) in l["states"].as_array().unwrap().iter().enumerate() {
+                    let id = s.as_u64().unwrap() as u16;
+                    set(&mut e, AT, id);
+                    let hit = std::array::from_fn(|k| l["hits"][i][k].as_i64().unwrap());
+                    for (key, c) in [
+                        ("main", main),
+                        (
+                            "off",
+                            Case {
+                                off_hand: true,
+                                ..main
+                            },
+                        ),
+                        ("hungry", Case { food: 10, ..main }),
+                        (
+                            "adventure",
+                            Case {
+                                mode: GameMode::Adventure,
+                                ..main
+                            },
+                        ),
+                        (
+                            "fuel_in_off_hand",
+                            Case {
+                                off: glowstone.as_ref(),
+                                ..main
+                            },
+                        ),
+                        ("under_water", main),
+                    ] {
+                        if key == "under_water" {
+                            set(&mut e, up, water);
+                        }
+                        for (k, h) in held.iter().enumerate() {
+                            let c = Case {
+                                held: h.as_ref(),
+                                ..c
+                            };
+                            let vanilla = l[key][k].as_str().unwrap().as_bytes()[i] as char;
+                            check(
+                                block_only(letter(&e, c, hit)),
+                                vanilla,
+                                format!("{} {id} {key} {:?} {hit:?}", l["block"], HELD[k]),
+                            );
+                        }
+                    }
+                    set(&mut e, up, 0);
+                }
+            }
+            "items" => {
+                kinds[1] += 1;
+                let id = l["state"].as_u64().unwrap() as u16;
+                set(&mut e, AT, id);
+                for (i, vanilla) in results().enumerate() {
+                    let h = ghast_inventory::Stack::new(i as i32 + 1, 1, 0);
+                    let c = Case {
+                        held: Some(&h),
+                        ..main
+                    };
+                    let ours = block_only(letter(&e, c, [2, 8, 8]));
+                    check(ours, vanilla, format!("state {id} item {}", i + 1));
+                }
+            }
+            "replaceable" => {
+                kinds[2] += 1;
+                // every block by its default state: what the food lines read
+                replaceable = l["results"].as_str().unwrap().to_owned();
+            }
+            "food" => {
+                kinds[3] += 1;
+                let h = stack(l["item"].as_str().unwrap());
+                let situation = l["situation"].as_str().unwrap();
+                let planted = situation == "planted";
+                set(&mut e, up, if planted { stone } else { 0 });
+                set(&mut e, down, if planted { farmland } else { 0 });
+                let c = Case {
+                    held: h.as_ref(),
+                    food: if situation == "main" { 20 } else { 10 },
+                    ..main
+                };
+                let hit = [l["face"].as_i64().unwrap(), 8, 8];
+                assert_eq!(replaceable.len(), results().count());
+                for (b, vanilla) in results().enumerate() {
+                    set(&mut e, AT, default_state(v, b as u16));
+                    // (placed: vanilla's success, left to the hands by the rules)
+                    let ours = match letter(&e, c, hit) {
+                        '?' => 'S',
+                        o => o,
+                    };
+                    check(ours, vanilla, format!("block {b} {l:.60}"));
+                }
+                set(&mut e, up, 0);
+                set(&mut e, down, 0);
+            }
+            other => panic!("{other}"),
+        }
+    }
+    for b in bad.iter().take(20) {
+        eprintln!("{b}");
+    }
+    assert!(
+        bad.is_empty(),
+        "{label}: {} of {n} answers differ",
+        bad.len()
+    );
+    assert!(kinds.iter().all(|&k| k > 1), "{label}: {kinds:?}");
+    eprintln!("{label}: {n} answers");
+}
+
+fn default_state(v: GameVersion, block: u16) -> u16 {
+    match v {
+        #[cfg(feature = "v26_2")]
+        GameVersion::V26_2 => ghast_data::v26_2::Block::from_id(block)
+            .unwrap()
+            .default_state()
+            .id(),
+        #[cfg(feature = "v26_3")]
+        GameVersion::V26_3 => ghast_data::v26_3::Block::from_id(block)
+            .unwrap()
+            .default_state()
+            .id(),
+        #[cfg(feature = "v26_4")]
+        GameVersion::V26_4 => ghast_data::v26_4::Block::from_id(block)
+            .unwrap()
+            .default_state()
+            .id(),
+        _ => ghast_data::v26_1::Block::from_id(block)
+            .unwrap()
+            .default_state()
+            .id(),
+    }
+}
+
+#[test]
+fn block_use_golden_26_1() {
+    replay(GameVersion::V26_1, "26.1");
+}
+
+#[cfg(feature = "v26_2")]
+#[test]
+fn block_use_golden_26_2() {
+    replay(GameVersion::V26_2, "26.2");
+}
+
+#[cfg(feature = "v26_3")]
+#[test]
+fn block_use_golden_26_3() {
+    replay(GameVersion::V26_3, "26.3");
+}
+
+#[cfg(feature = "v26_4")]
+#[test]
+fn block_use_golden_26_4() {
+    replay(GameVersion::V26_4, "26.4");
+}
+
+/// Looks down at `clicked` with the two hands full as given and presses the right button once:
+/// the packets of that tick and whether the client uses an item after it.
+fn press(
+    v: GameVersion,
+    clicked: &str,
+    hands: [&str; 2],
+    food: i32,
+    sneak: bool,
+) -> (Vec<Outbound>, bool) {
+    let mut e = modern(v);
+    let t = Instant::now();
+    // (a sign holds nobody: it stands in the player)
+    let y = if clicked.ends_with("sign") { 64 } else { 63 };
+    let pos = BlockPos::new(8, y, 8);
+    e.sim
+        .world_packet(&block_update(v, pos, state(v, clicked)))
+        .unwrap();
+    e.core.health.food = food;
+    for (slot, name) in [(36, hands[0]), (45, hands[1])] {
+        let s = (!name.is_empty()).then(|| ghast_inventory::Stack::new(modern_item(v, name), 1, 0));
+        e.core.inv.on_set_slot_modern(0, 0, slot, s);
+    }
+    let mut out = Vec::new();
+    for k in 0..30 {
+        e.outbound().clear();
+        e.note_inbound(t);
+        let mut b = Script(|ctx: &mut TickContext<'_>| {
+            ctx.set_aim(0.0, 90.0);
+            let mut keys = crate::common::Controls::default();
+            keys.sneak = sneak;
+            ctx.set_controls(keys);
+            ctx.set_buttons(Buttons {
+                left: false,
+                right: k == 29,
+            });
+        });
+        e.tick(&mut b, t);
+        out = std::mem::take(e.outbound());
+    }
+    (out, e.core.hands.using_item())
+}
+
+/// (`use_item_on` packets, `use_item` packets, swings)
+fn counts(out: &[Outbound]) -> [usize; 3] {
+    let n = |f: fn(&Outbound) -> bool| out.iter().filter(|o| f(o)).count();
+    [
+        n(|o| matches!(o, Outbound::Place { .. } | Outbound::PlaceInside { .. })),
+        n(|o| matches!(o, Outbound::UseItem { .. })),
+        n(|o| matches!(o, Outbound::Swing)),
+    ]
+}
+
+/// A click on a sign is one packet whatever the hands hold: no off hand, no bite, no shield.
+#[test]
+fn a_click_on_a_sign_ends_there() {
+    for v in modern_versions() {
+        for sign in ["oak_sign", "oak_hanging_sign"] {
+            for hands in [["", ""], ["bread", ""], ["", "shield"], ["bread", "shield"]] {
+                let (out, using) = press(v, sign, hands, 10, false);
+                assert_eq!(counts(&out), [1, 0, 0], "{v:?} {sign} {hands:?}");
+                assert!(!using, "{v:?} {sign} {hands:?}");
+            }
+        }
+        // a dye swings (26.3+: no packet for it)
+        let (out, _) = press(v, "oak_sign", ["red_dye", ""], 10, false);
+        assert_eq!(
+            counts(&out),
+            [1, 0, usize::from(v.caps().sends_swing)],
+            "{v:?}"
+        );
+        // the normal cases beside it: a sneaking player eats, a plain block leaves the click to
+        // the food and to the off hand's shield
+        let (out, using) = press(v, "oak_sign", ["bread", ""], 10, true);
+        assert_eq!((counts(&out), using), ([1, 1, 0], true), "{v:?}");
+        let (out, using) = press(v, "stone", ["bread", ""], 10, false);
+        assert_eq!((counts(&out), using), ([1, 1, 0], true), "{v:?}");
+        let (out, using) = press(v, "stone", ["", "shield"], 10, false);
+        assert_eq!((counts(&out), using), ([2, 1, 0], true), "{v:?}");
+    }
+}
+
+/// Food that is also a block: placed where it grows, eaten anywhere else, nothing when not hungry.
+#[test]
+fn a_carrot_is_eaten_where_it_does_not_grow() {
+    for v in modern_versions() {
+        let swing = usize::from(v.caps().sends_swing);
+        for (item, soil) in [
+            ("carrot", "farmland"),
+            ("potato", "farmland"),
+            ("sweet_berries", "grass_block"),
+        ] {
+            let (out, using) = press(v, "stone", [item, ""], 10, false);
+            assert_eq!((counts(&out), using), ([1, 0, 0], true), "{v:?} {item}");
+            // not hungry: FAIL ends the click, the off hand has no turn
+            let (out, using) = press(v, "stone", [item, "shield"], 20, false);
+            assert_eq!((counts(&out), using), ([1, 0, 0], false), "{v:?} {item}");
+            let (out, using) = press(v, soil, [item, ""], 10, false);
+            assert_eq!(
+                (counts(&out), using),
+                ([1, 0, swing], false),
+                "{v:?} {item}"
+            );
+        }
+        // glow berries hang under a block, they do not stand on one
+        let (out, using) = press(v, "stone", ["glow_berries", ""], 10, false);
+        assert_eq!((counts(&out), using), ([1, 0, 0], true), "{v:?}");
+        // a block that is no food is placed as before
+        let (out, using) = press(v, "stone", ["oak_sapling", ""], 10, false);
+        assert_eq!((counts(&out), using), ([1, 0, swing], false), "{v:?}");
+    }
+}

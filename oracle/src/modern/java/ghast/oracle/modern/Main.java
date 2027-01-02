@@ -109,6 +109,7 @@ public final class Main {
                 int count = (int) a.lng("--count", PlaceDump.CASES);
                 Io.write(a.path("--out", golden.resolve("place.jsonl.gz")), sink -> place(seed, count, sink));
             }
+            case "block-use" -> Io.write(a.path("--out", golden.resolve("block_use.jsonl.gz")), BlockUseDump::lines);
             case "rays" -> {
                 long seed = a.lng("--seed", 1);
                 int worlds = (int) a.lng("--worlds", SelectionDump.RAY_WORLDS);
@@ -188,6 +189,7 @@ public final class Main {
                   items [--out FILE]                   item facts (stack, damage, food, block, tool) + dig facts per block
                   dig [--seed N] [--count N] [--out FILE]  block breaking through the real client
                   place [--seed N] [--count N] [--out FILE]  right clicks on blocks (placement prediction, acks)
+                  block-use [--out FILE]               what each block answers to a right click of its own
                   joins [--out FILE]                   joins through the level-load gate (delayed load)
                   hashed-stacks [--out FILE]           item stack wire bytes + the client's HashedStack
                   map-data [--out FILE]                map colours, decoration types and map packets through the real codec and map data
@@ -313,6 +315,8 @@ public final class Main {
         Io.write(dir.resolve("entity_boxes.jsonl.gz"), sink -> EntityBoxDump.lines(1, EntityBoxDump.CASES, EntityBoxDump.TICKS, sink));
         // Last: the held-dig world again, with a remote player and its hook.
         Io.write(dir.resolve("fishing_pull.jsonl.gz"), FishingPull::lines);
+        // (a run of its own behind everything else: it leaves nothing to another dump)
+        Io.write(dir.resolve("block_use.jsonl.gz"), BlockUseDump::lines);
         Io.bestCompression = false;
     }
 

@@ -1209,7 +1209,7 @@ pub(super) fn touches_block(
 }
 
 /// 1.16.5 and 26.x blocks whose `onUse` / `useWithoutItem` / `useItemOn` succeeds for a plain right
-/// click whatever the hand holds (GUIs, doors, switches, …). Name-based approximation of vanilla's
+/// click whatever the hand holds (GUIs, doors, switches, signs, …). Name-based approximation of vanilla's
 /// per-block `use` overrides; the later versions' blocks (the crafter, the copper chests, the
 /// decorated pot) are no names of 1.16.5.
 #[cfg(any(feature = "v1_16_5", ghast_modern))]
@@ -1264,6 +1264,7 @@ pub(super) fn activates_1_16(name: &str) -> bool {
         || name.ends_with("_bed")
         || name.ends_with("_button")
         || name.ends_with("_fence_gate")
+        || name.ends_with("_sign")
         || (name.ends_with("_door") && name != "iron_door")
         || (name.ends_with("_trapdoor") && name != "iron_trapdoor")
         || name.starts_with("potted_")

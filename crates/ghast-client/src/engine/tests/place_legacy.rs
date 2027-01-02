@@ -232,6 +232,8 @@ pub(super) fn $name(path: &std::path::Path) -> Summary {
                     cursor: std::array::from_fn(|i| (hit[i] - f64::from(base[i])) as f32),
                     hit_y: hit[1] - f64::from(base[1]),
                     held: h,
+                    off_hand: false,
+                    off_stack: off.as_ref(),
                     sneaking: sneak,
                     any_item: held.is_some() || off.is_some(),
                     game_mode: mode,

@@ -2027,13 +2027,8 @@ impl Hands {
                 }
             } else if let Some(hit) = t
                 && let Some(b) = io.solid(hit.pos)
-                && let rules = if off_hand && !main_decided {
-                    crate::sim::predict::PlaceRules {
-                        block_passes: main_passes,
-                        ..crate::sim::predict::PlaceRules::default()
-                    }
-                } else {
-                    io.rules.place(
+                && let rules = {
+                    let r = io.rules.place(
                         hit.pos,
                         hit.face,
                         [
@@ -2043,7 +2038,15 @@ impl Hands {
                         ],
                         hit.hit.y - f64::from(hit.pos.y),
                         off_hand,
-                    )
+                    );
+                    if off_hand && !main_decided && !r.by_block {
+                        crate::sim::predict::PlaceRules {
+                            block_passes: main_passes,
+                            ..crate::sim::predict::PlaceRules::default()
+                        }
+                    } else {
+                        r
+                    }
                 }
                 && {
                     if !off_hand {
@@ -2286,7 +2289,7 @@ impl Hands {
             }
             return used;
         }
-        if activated {
+        if activated && !rules.block_passes {
             return true;
         }
         match io.held {

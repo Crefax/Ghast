@@ -102,6 +102,7 @@ pub(crate) fn rules(
             ends: true,
             starts_use: false,
             block_passes: false,
+            by_block: false,
         };
     };
     // `BlockItem.useOnBlock`: a food block item (potatoes, carrots, sweet berries) whose
@@ -131,6 +132,7 @@ pub(crate) fn rules(
         ends,
         starts_use: eats,
         block_passes: false,
+        by_block: false,
     }
 }
 

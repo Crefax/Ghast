@@ -65,6 +65,8 @@ impl<W: Sim + ?Sized> hands::RightRules for ClickRules<'_, W> {
             cursor,
             hit_y,
             held: if off_hand { inv.offhand() } else { inv.held() },
+            off_hand,
+            off_stack: inv.offhand(),
             sneaking: self.sneaking,
             any_item: inv.held().is_some() || inv.offhand().is_some(),
             game_mode: self.game_mode,
@@ -72,8 +74,20 @@ impl<W: Sim + ?Sized> hands::RightRules for ClickRules<'_, W> {
             food: self.food,
         };
         let rules = self.sim.place_rules(&q);
-        if !self.cooling[usize::from(off_hand)] || rules.block_packet == Some(false) {
+        if !self.cooling[usize::from(off_hand)]
+            || rules.block_packet == Some(false)
+            || rules.by_block
+        {
             return rules;
+        }
+        // 26.x asks the block with the cooling stack; it passed.
+        if rules.block_passes {
+            return crate::sim::predict::PlaceRules {
+                block_packet: Some(true),
+                used: Some(false),
+                block_passes: true,
+                ..crate::sim::predict::PlaceRules::default()
+            };
         }
         // A cooling stack: the block's own use as with an empty hand (sneaking still reads
         // both hands), then PASS instead of the item's use on the block (a 1.12 block item

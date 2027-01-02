@@ -8,6 +8,9 @@ use crate::common::{DigStatus, Teleport};
 use crate::version::ClientVersion;
 use ghast_protocol::{BlockPos, RawPacket};
 
+#[path = "block_use.rs"]
+mod block_use;
+
 /// Where the player of `join` stands.
 const FEET: Vec3 = Vec3::new(8.5, 64.0, 8.5);
 
@@ -913,6 +916,8 @@ fn bell_rings_only_on_its_spot() {
                     cursor: [0.5, hit_y as f32, 0.0],
                     hit_y,
                     held: None,
+                    off_hand: false,
+                    off_stack: None,
                     sneaking: false,
                     any_item: false,
                     game_mode: GameMode::Survival,
@@ -931,11 +936,11 @@ fn bell_rings_only_on_its_spot() {
         let ceiling = state(v, "bell[facing=north,attachment=ceiling]");
         e.sim.world_packet(&block_update(v, pos, ceiling)).unwrap();
         assert!(!passes(&e, Face::East, 0.5), "{v:?}");
-        // not a bell: nothing passes
+        // a block without a use passes every click
         e.sim
             .world_packet(&block_update(v, pos, state(v, "stone")))
             .unwrap();
-        assert!(!passes(&e, Face::Up, 0.5), "{v:?}");
+        assert!(passes(&e, Face::Up, 0.5), "{v:?}");
     }
 }
 

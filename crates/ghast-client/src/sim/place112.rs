@@ -105,6 +105,7 @@ pub(crate) fn rules(
         ends: false,
         starts_use: false,
         block_passes: false,
+        by_block: false,
     }
 }
 

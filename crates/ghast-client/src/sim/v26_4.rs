@@ -22,6 +22,10 @@ pub(crate) const TEAM_LAYOUT: super::teams::TeamLayout = super::teams::TeamLayou
 /// `LivingEntity.setPosToBed`: only on a bed, at its sleep height + 0.125 (oracle
 /// `sleep_no_bed`: without a bed the player is not moved).
 pub(crate) const SLEEP_ON_BED_ONLY: bool = true;
+/// `ShelfBlock.useItemOn` on the client: `CONSUME`.
+pub(crate) const SHELF_SWINGS: bool = false;
+/// `CampfireBlock.useItemOn` takes shovels (`#douses_campfires`).
+pub(crate) const SHOVELS_DOUSE: bool = true;
 /// The `add_entity_motion` packet id: `lerpMotion(getDeltaMovement().add(impulse))`, also on
 /// the vehicle the player rides.
 pub(crate) const ADD_ENTITY_MOTION: Option<i32> =

@@ -2774,6 +2774,32 @@ right click reads their block entity answer as if it were missing. Replayed by
 `crates/ghast-client/src/engine/tests/predict.rs` (`place_golden`): every placement the client
 predicts must be vanilla's, and the states and position after the answer must match.
 
+## `block_use.jsonl.gz` (26.x): what the clicked block itself answers
+
+`BlockUseDump` (`block-use`, part of `golden`). The real client's `MultiPlayerGameMode.useItemOn` on
+a block in the air (its block entity is there, as the client makes it), with every item cooling
+down, so that only the block's `useItemOn` / `useWithoutItem` answers and the item's own `useOn` does
+not run. Answers are letters: `S` success with the client's swing, `s` success the server swings
+for, `C` consumed without a swing, `E` consumed and the item's use started, `P` passed, `F` failed,
+`X` the client threw (in no line so far). Every block whose class overrides one of the two methods:
+
+- `block`: `states` (up to 24 of the block's), `hits` per state (`[face, u, v]`, the point
+  `((u + 0.5) / 16, (v + 0.5) / 16)` on the face), then per situation a list with one string per
+  held item (nothing, stone, stick, bone meal, ink sac, honeycomb, oak hanging sign, iron axe, flint
+  and steel, lava bucket, glowstone, white candle, book, dandelion), one letter per state. The
+  situations: `main` hand, `off` hand, `hungry` (food 10, else 20), `adventure`,
+  `fuel_in_off_hand` (glowstone there), `under_water` (a water source above);
+- `items`: one letter per item id from 1 for a `state` (one block per class, its default state and
+  the one with the highest age, level, charge, ... ), the north face clicked in the middle;
+- `replaceable`: `1` per block whose default state a clicked stone takes the place of;
+- `food`: without the cooldown, the block items that can be eaten and the two that go on water, one
+  letter per block (its default state clicked on `face`), `hungry`, not hungry (`main`) and `planted`
+  (hungry, farmland below the clicked block, stone above it).
+
+Not in it: block entities with data (a waxed sign, click commands), the server's campfire recipes,
+stacks with components of their own (a water bottle on a cauldron), a wire with neighbours. Replayed by
+`crates/ghast-client/src/engine/tests/block_use.rs`.
+
 ## `place.jsonl.gz` (1.8.9): right clicks on blocks through the real use key
 
 `PlaceDump` (`oracle/run.sh place [--seed N] [--count N]`, in `golden` with 4000 cases; a
@@ -3437,7 +3463,10 @@ loaded the way a server loads them and synced through a real `ClientboundUpdateR
 the item sets and stonecutter entries are written sorted (item id, recipe id) because the
 server's own order depends on identity hash codes. Faked: `Minecraft.screen` is an allocated
 `InventoryScreen` / `ContainerScreen` (never initialised): the click code only asks whether a
-container screen is open. Window 0 in creative mode is the creative inventory screen in a real
+container screen is open. Rebuilt: the slot listener `AnvilScreen` adds to its menu
+(`slotChanged(0)` puts the item's name into the name field, whose responder is `onNameChanged`), so
+a click that changes the first slot sends its `rename_item` before the click's packet, and the name
+typed for one item is not the next one's. Window 0 in creative mode is the creative inventory screen in a real
 client (`set_creative_mode_slot` instead of `container_click`); those cases always open a menu.
 
 Stacks: random items chosen for their rules (stack sizes, armor and offhand, remainders,
