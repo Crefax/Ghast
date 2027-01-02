@@ -213,7 +213,8 @@ impl Client {
     /// connection and logs in to the target with the transfer intent, carrying the cookies the
     /// server stored, within the same [`Client::run`] (the behaviour stops and starts again, as
     /// on a reconnect; at most 8 transfers in a row, where a session that was in play for 30 s
-    /// starts a new row). Off, the session ends with
+    /// starts a new row). A transfer from a server behind the [`Client::connector`]'s proxy to a
+    /// target its policy would reach directly is not followed. Off, the session ends with
     /// [`SessionEnd::Transferred`] and the application decides (vanilla always follows; a
     /// library should not let a server move a bot to any host, through its proxy, unasked).
     #[must_use]
@@ -671,6 +672,12 @@ const TRANSFER_ROW_ENDS: Duration = Duration::from_secs(30);
 /// How long the end of a session waits for the server: to take the last packets, then to close.
 const CLOSE_WAIT: Duration = Duration::from_secs(1);
 
+/// Whether a transfer from `from` to `to` would end the way through the proxy: the server chooses
+/// the target, so it must not get a direct connection out of a bot that is behind one.
+fn leaves_the_proxy(connector: &Connector, from: &TargetAddr, to: &TargetAddr) -> bool {
+    connector.plan(from) == Some(true) && connector.plan(to) != Some(true)
+}
+
 /// One session, then the sessions of the transfers it follows.
 async fn sessions<V, B, S>(
     client: &Client,
@@ -684,6 +691,7 @@ where
 {
     let mut hop = None;
     let mut in_a_row = 0;
+    let mut at = client.address.clone();
     loop {
         let (end, carried) =
             session::<V, B, S>(client, behavior, shutdown.as_mut(), hop.take()).await?;
@@ -696,11 +704,19 @@ where
             {
                 in_a_row += 1;
                 match TargetAddr::new(&host, port) {
+                    Ok(address) if leaves_the_proxy(&client.connector, &at, &address) => {
+                        log::warn!(
+                            "[{}] transfer to {host}:{port} not followed: it would leave the proxy",
+                            client.account.name()
+                        );
+                        return Ok(SessionEnd::Transferred { host, port });
+                    }
                     Ok(address) => {
                         log::info!(
                             "[{}] following the transfer to {host}:{port}",
                             client.account.name()
                         );
+                        at.clone_from(&address);
                         hop = Some(Hop { address, carried });
                     }
                     Err(e) => {
@@ -1906,7 +1922,10 @@ where
                 id: raw.id,
                 source,
             })?;
-            V::write_wire_replies(&mut self.enc, &mut self.wire)?;
+            // Like the other replies of the game thread: behind a keep-alive of the same read.
+            if let Some(p) = V::wire_reply(&mut self.wire)? {
+                self.engine.outbound().push(crate::common::Outbound::Raw(p));
+            }
             // A new level restarts the prediction sequence: the tick's predictions count from it.
             if matches!(p, Some(Inbound::JoinGame(_) | Inbound::Respawn { .. })) {
                 self.engine
@@ -2245,6 +2264,29 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A server behind the proxy can send the bot on to what the proxy reaches, not to the bot's
+    /// own network; without a proxy, or from a server reached directly, every target is fine.
+    #[test]
+    fn a_transfer_does_not_leave_the_proxy() {
+        use ghast_auth::connect::ProxyPolicy;
+        let at = |s: &str| TargetAddr::parse_with_default_port(s, 25565).unwrap();
+        let (public, other) = (at("mc.example.net"), at("lobby.example.net:25570"));
+        let (lan, this) = (at("192.168.1.1:80"), at("localhost."));
+        let proxied = Connector::new()
+            .with_policy(ProxyPolicy::RequireProxyExceptLocal)
+            .with_proxy("socks5h://127.0.0.1:1080".parse().unwrap());
+        for (from, to, leaves) in [
+            (&public, &other, false),
+            (&public, &lan, true),
+            (&public, &this, true),
+            (&lan, &public, false),
+            (&lan, &this, false),
+        ] {
+            assert_eq!(leaves_the_proxy(&proxied, from, to), leaves, "{from} {to}");
+            assert!(!leaves_the_proxy(&Connector::new(), from, to));
+        }
+    }
 
     /// The interests map to the tracker configuration (none without `ENTITIES`).
     #[test]

@@ -132,7 +132,12 @@ fn signed_chat_matches_the_real_client() {
                 recv += 1;
                 wire.seen
                     .add(Bytes::from(b64(sig)), e["shown"].as_bool().unwrap());
-                Marker::write_wire_replies(&mut enc, &mut wire).unwrap();
+                // (both ways to the same bytes)
+                if n % 2 == 1 {
+                    Marker::write_wire_replies(&mut enc, &mut wire).unwrap();
+                } else if let Some(p) = Marker::wire_reply(&mut wire).unwrap() {
+                    Marker::write_play(&mut enc, &Outbound::Raw(p), &mut wire).unwrap();
+                }
                 let f = frames(&mut enc);
                 match e.get("ack_body") {
                     Some(b) => {

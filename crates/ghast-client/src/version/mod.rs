@@ -507,12 +507,21 @@ pub trait ClientVersion: Version + sealed::Sealed {
         let _ = (enc, wire);
         Ok(())
     }
-    /// Packets the wire layer itself owes the server after decoding (chat acknowledgements).
+    /// The packet the wire layer itself owes the server after decoding one (a chat
+    /// acknowledgement).
+    fn wire_reply(wire: &mut Self::Wire) -> Result<Option<RawPacket>, EncodeError> {
+        let _ = wire;
+        Ok(None)
+    }
+    /// Writes what the wire layer owes the server after decoding a packet: its
+    /// [`ClientVersion::wire_reply`], if there is one.
     fn write_wire_replies(
         enc: &mut FrameEncoder,
         wire: &mut Self::Wire,
     ) -> Result<(), EncodeError> {
-        let _ = (enc, wire);
+        if let Some(reply) = Self::wire_reply(wire)? {
+            enc.write_raw(&reply)?;
+        }
         Ok(())
     }
 

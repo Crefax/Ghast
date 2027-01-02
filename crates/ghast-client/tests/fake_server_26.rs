@@ -36,6 +36,8 @@ struct Ids {
     play_cb_start_configuration: i32,
     play_cb_kick: i32,
     play_cb_transfer: i32,
+    play_cb_player_chat: i32,
+    play_sb_chat_ack: i32,
     play_sb_keep_alive: i32,
     play_sb_pong: i32,
     play_sb_configuration_acknowledged: i32,
@@ -59,6 +61,8 @@ macro_rules! ids {
             play_cb_start_configuration: play::clientbound::id::START_CONFIGURATION,
             play_cb_kick: play::clientbound::id::KICK_DISCONNECT,
             play_cb_transfer: play::clientbound::id::TRANSFER,
+            play_cb_player_chat: play::clientbound::id::PLAYER_CHAT,
+            play_sb_chat_ack: play::serverbound::id::MESSAGE_ACKNOWLEDGEMENT,
             play_sb_keep_alive: play::serverbound::id::KEEP_ALIVE,
             play_sb_pong: play::serverbound::id::PONG,
             play_sb_configuration_acknowledged: play::serverbound::id::CONFIGURATION_ACKNOWLEDGED,
@@ -266,6 +270,38 @@ async fn keep_alive_and_reconfiguration(ids: Ids) {
         assert_eq!((p.id, read_long(&p.body)), (ka, 9));
         let p = c.next_besides(|id| id != ka && id != pong).await;
         assert_eq!((p.id, &p.body[..]), (pong, &78i32.to_be_bytes()[..]));
+
+        // 65 signed messages (the acknowledgement is due with the 65th), a ping and a keep-alive in
+        // one write: the keep-alive first, then the game thread's answers in their order.
+        for n in 0..65u8 {
+            let mut b = BytesMut::new();
+            b.put_u8(n); // global index
+            b.put_u128(9); // sender
+            b.put_u8(n); // index
+            b.put_u8(1);
+            b.put_bytes(n, 256);
+            b.put_slice(b"\x02hi");
+            b.put_i64(0); // time
+            b.put_i64(0); // salt
+            b.put_u8(0); // no earlier messages
+            b.put_u8(0); // no unsigned content
+            b.put_u8(0); // not filtered
+            b.put_u8(1); // the first chat type
+            b.put_slice(b"\x08\x00\x03Ann");
+            b.put_u8(0); // no target
+            c.queue(ids.play_cb_player_chat, b.freeze());
+        }
+        c.queue(ids.play_cb_ping, int(79));
+        c.queue(ids.play_cb_keep_alive, long(10));
+        c.flush().await;
+        let mut answers = Vec::new();
+        while answers.len() < 3 {
+            let wanted = [ka, pong, ids.play_sb_chat_ack];
+            answers.push(c.next_besides(|id| !wanted.contains(&id)).await);
+        }
+        let order: Vec<i32> = answers.iter().map(|p| p.id).collect();
+        assert_eq!(order, [ka, ids.play_sb_chat_ack, pong]);
+        assert_eq!(answers[1].body[..], [65]);
 
         // Re-entry: the keep-alive read together with start_configuration goes out first.
         c.queue(ids.play_cb_keep_alive, long(7));

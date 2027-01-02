@@ -64,6 +64,8 @@ pub struct Wire {
     hash_registries: inv::HashRegistries,
     /// This configuration's registry and tag bodies for the inventory (handed over at its end).
     inv_config: Vec<(bool, Bytes)>,
+    /// The bytes of registries and tags this configuration has kept ([`MAX_CONFIGURATION`]).
+    config_kept: usize,
     /// The last `declare_commands` packet as one compressed frame (a vanilla tree is ~35 KB
     /// raw, a few KB compressed); inflated and parsed only when a command is sent.
     /// One copy per process for every client that received the same tree.
@@ -82,6 +84,25 @@ pub struct Wire {
     dialogs: Option<std::sync::Arc<crate::dialog::DialogRegistry>>,
     /// 26.4: the last `transfer`'s properties (the next handshake's host carries them).
     transfer_properties: Option<ghast_protocol::login::HostProperties>,
+}
+
+/// Most bytes of registries and tags kept in one configuration state, which a server may never
+/// finish. (Everything a vanilla server sends with no known packs is about 1 MB.)
+const MAX_CONFIGURATION: usize = 64 << 20;
+
+impl Wire {
+    /// Counts a configuration packet that is kept until the state ends.
+    fn keep_configuration(&mut self, raw: &RawPacket) -> Result<(), DecodeError> {
+        // (and what holds it)
+        self.config_kept += raw.body.len() + 64;
+        if self.config_kept > MAX_CONFIGURATION {
+            return Err(DecodeError::LengthTooLarge {
+                len: self.config_kept,
+                limit: MAX_CONFIGURATION,
+            });
+        }
+        Ok(())
+    }
 }
 
 /// `LocalChatSession` + its message encoder.
@@ -665,7 +686,10 @@ impl ClientVersion for Marker {
                 ConfigInbound::KeepAlive(raw.decode_as::<cc::KeepAlive>()?.keep_alive_id)
             }
             cc::id::PING => ConfigInbound::Ping(raw.decode_as::<cc::Ping>()?.id),
-            cc::id::FINISH_CONFIGURATION => ConfigInbound::Finish,
+            cc::id::FINISH_CONFIGURATION => {
+                wire.config_kept = 0;
+                ConfigInbound::Finish
+            }
             cc::id::DISCONNECT => {
                 ConfigInbound::Disconnect(nbt_to_json(&raw.decode_as::<cc::Disconnect>()?.reason))
             }
@@ -682,7 +706,10 @@ impl ClientVersion for Marker {
                         .collect(),
                 )
             }
-            cc::id::REGISTRY_DATA => ConfigInbound::RegistryData(raw.clone()),
+            cc::id::REGISTRY_DATA => {
+                wire.keep_configuration(raw)?;
+                ConfigInbound::RegistryData(raw.clone())
+            }
             cc::id::ADD_RESOURCE_PACK => {
                 let p: cc::AddResourcePack = raw.decode_as()?;
                 ConfigInbound::ResourcePackPush(Box::new(pack_offer(
@@ -708,6 +735,7 @@ impl ClientVersion for Marker {
                 raw.decode_as::<cc::CodeOfConduct>()?.contents.to_string(),
             ),
             cc::id::TAGS => {
+                wire.keep_configuration(raw)?;
                 wire.inv_config
                     .push((true, Bytes::copy_from_slice(&raw.body)));
                 return Ok(None);
@@ -911,15 +939,12 @@ impl ClientVersion for Marker {
         Some(wire.sequence)
     }
 
-    fn write_wire_replies(enc: &mut FrameEncoder, wire: &mut Wire) -> Result<(), EncodeError> {
-        if wire.seen.ack_due {
-            wire.seen.ack_due = false;
-            let count = std::mem::take(&mut wire.seen.offset);
-            if count > 0 {
-                enc.write_packet(&sb::MessageAcknowledgement { count })?;
-            }
+    fn wire_reply(wire: &mut Wire) -> Result<Option<RawPacket>, EncodeError> {
+        if !std::mem::take(&mut wire.seen.ack_due) {
+            return Ok(None);
         }
-        Ok(())
+        let count = std::mem::take(&mut wire.seen.offset);
+        RawPacket::from_packet(&sb::MessageAcknowledgement { count }).map(Some)
     }
 
     fn play_filter(interests: Interests) -> PacketFilter {
@@ -2210,6 +2235,32 @@ mod tests {
             "{:?}",
             w.kind()
         );
+    }
+
+    /// A server that sends registries and tags without an end is cut off; a finished configuration
+    /// starts the count again.
+    #[test]
+    fn a_configuration_without_an_end_is_cut_off() {
+        use configuration::clientbound as cc;
+        let big = Bytes::from(vec![0; 4 << 20]);
+        let packets = [cc::id::REGISTRY_DATA, cc::id::TAGS];
+        let mut wire = Wire::default();
+        for round in 0..2 {
+            let mut kept = 0;
+            let end = loop {
+                let raw = RawPacket::new(packets[kept % 2], big.clone());
+                match Marker::decode_configuration(&raw, &mut wire) {
+                    Ok(_) => kept += 1,
+                    Err(e) => break e,
+                }
+                assert!(kept < 20);
+            };
+            assert_eq!(kept, 15, "round {round}");
+            assert!(matches!(end, DecodeError::LengthTooLarge { .. }), "{end}");
+            wire.inv_config.clear();
+            let finish = RawPacket::new(cc::id::FINISH_CONFIGURATION, Bytes::new());
+            Marker::decode_configuration(&finish, &mut wire).unwrap();
+        }
     }
 
     /// A respawn packet into the overworld (nothing kept).
