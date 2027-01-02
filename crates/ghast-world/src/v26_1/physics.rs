@@ -9,6 +9,12 @@ fn border(w: &World) -> ghast_physics::WorldBorder {
     w.collision_border.collision_border()
 }
 
+/// The dimension's build height (the overworld's before the first one).
+fn build_height(w: &World) -> (i32, i32) {
+    w.dimension()
+        .map_or((-64, 384), |d| (d.kind.min_y, d.kind.height))
+}
+
 impl ghast_physics::BlockView for World {
     type State = BlockState;
 
@@ -27,6 +33,10 @@ impl ghast_physics::BlockView for World {
     fn world_border(&self) -> ghast_physics::WorldBorder {
         border(self)
     }
+
+    fn build_height(&self) -> (i32, i32) {
+        build_height(self)
+    }
 }
 
 impl ghast_physics::BlockView for View<'_> {
@@ -44,5 +54,9 @@ impl ghast_physics::BlockView for View<'_> {
 
     fn world_border(&self) -> ghast_physics::WorldBorder {
         border(self.world)
+    }
+
+    fn build_height(&self) -> (i32, i32) {
+        build_height(self.world)
     }
 }

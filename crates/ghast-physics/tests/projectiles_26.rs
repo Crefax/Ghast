@@ -125,3 +125,36 @@ fn projectiles_26_4() {
 fn launches_26_4() {
     launches::<ghast_physics::modern::V26_4>("26.4");
 }
+
+/// A dimension with another build height (a data pack's, -128 and 512 rows; the nether, 0 and
+/// 256): its blocks above 319 stop a drop and a projectile, and an entity is removed 64 blocks
+/// below its lowest row, not below the overworld's.
+#[test]
+fn the_build_height_is_the_dimensions() {
+    use ghast_physics::modern::drop::{Drop, DropKind, run_drop, tick_drop};
+    use ghast_physics::modern::projectile::{Projectile, ProjectileKind, run_projectile};
+    use ghast_physics::modern::{ModernMemoryWorld, Side, V26_1};
+    let world = |min_y, height| {
+        let decode = |raw| ghast_data::v26_1::BlockState::from_id(raw).unwrap();
+        let mut w = ModernMemoryWorld::new(decode, min_y, height);
+        w.load_chunks(-1, -1, 0, 0);
+        w
+    };
+    let mut w = world(-128, 512);
+    w.fill_raw([-16, 350, -16], [15, 350, 15], 1);
+    for side in [Side::Server, Side::Client] {
+        let mut d = Drop::new(DropKind::Item, [0.5, 352.0, 0.5], [0.0; 3]);
+        run_drop::<V26_1, _>(&mut d, side, &w, 100);
+        assert!(d.on_ground() && d.pos()[1] == 351.0, "{side:?}: {d:?}");
+    }
+    let mut p = Projectile::new(ProjectileKind::Snowball, [0.5, 353.0, 0.5], [0.0; 3]);
+    let hit = run_projectile::<V26_1, _>(&mut p, Side::Server, &w, 100).unwrap();
+    assert_eq!(hit.hit.pos, [0, 350, 0]);
+    for (w, lowest) in [(world(-128, 512), -192.0), (world(0, 256), -64.0)] {
+        for (y, gone) in [(lowest + 1.0, false), (lowest - 1.0, true)] {
+            let mut d = Drop::new(DropKind::Item, [0.5, y, 0.5], [0.0; 3]);
+            tick_drop::<V26_1, _>(&mut d, Side::Client, &w);
+            assert_eq!(d.removed(), gone, "{y}");
+        }
+    }
+}

@@ -30,6 +30,14 @@ pub trait BlockView {
         WorldBorder::default()
     }
 
+    /// The build height: the lowest block row and the number of rows. The modern (26.x) entity
+    /// ticks read it ([`crate::modern`]'s projectiles and drops: blocks outside read as air, and
+    /// 64 blocks below an entity is removed); the player's tick takes the level of its state.
+    /// Default: the 26.x overworld, -64 and 384.
+    fn build_height(&self) -> (i32, i32) {
+        (-64, 384)
+    }
+
     /// Internal: the memo of the tick's block cache (`None` for every world). Do not implement it.
     #[doc(hidden)]
     #[inline(always)]
@@ -62,6 +70,11 @@ impl<W: BlockView + ?Sized> BlockView for &W {
     #[inline]
     fn world_border(&self) -> WorldBorder {
         (**self).world_border()
+    }
+
+    #[inline]
+    fn build_height(&self) -> (i32, i32) {
+        (**self).build_height()
     }
 
     #[inline(always)]
@@ -424,6 +437,11 @@ impl<W: BlockView, M: Memo> BlockView for TickCache<'_, W, M> {
         self.world.world_border()
     }
 
+    #[inline]
+    fn build_height(&self) -> (i32, i32) {
+        self.world.build_height()
+    }
+
     #[inline(always)]
     fn tick_margins(&self) -> Option<&Margins> {
         self.margins.get()
@@ -590,6 +608,11 @@ impl<W: BlockView> BlockView for Lent<'_, W> {
     #[inline]
     fn world_border(&self) -> WorldBorder {
         self.world.world_border()
+    }
+
+    #[inline]
+    fn build_height(&self) -> (i32, i32) {
+        self.world.build_height()
     }
 
     #[inline(always)]

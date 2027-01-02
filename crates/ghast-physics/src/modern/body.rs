@@ -371,11 +371,12 @@ pub(crate) fn with_env<R: Rules, W: BlockView<State = R::State>, T>(
     f: impl FnOnce(&Env<'_, R, W>) -> T,
 ) -> T {
     let border = super::collide::Border::new(&world.world_border());
+    let (min_y, height) = world.build_height();
     let w = World::<R, W, Plain> {
         w: world,
         border: &border,
-        min_y: -64,
-        max_y: 319,
+        min_y,
+        max_y: min_y + height - 1,
         ext: Plain,
         _r: core::marker::PhantomData,
     };

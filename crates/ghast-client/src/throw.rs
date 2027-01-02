@@ -153,6 +153,9 @@ impl<S: Copy> ghast_physics::BlockView for Raw<'_, S> {
             .get()
             .map_or_else(Default::default, |b| crate::sim::border_now(&b))
     }
+    fn build_height(&self) -> (i32, i32) {
+        self.world.build_height().unwrap_or((-64, 384))
+    }
     fn block(&self, x: i32, y: i32, z: i32) -> S {
         (self.decode)(self.world.raw_block(x, y, z))
     }

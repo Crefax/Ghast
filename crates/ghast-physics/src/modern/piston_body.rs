@@ -1023,6 +1023,11 @@ impl<W: BlockView<State = BlockState>> BlockView for Layered<'_, W> {
     fn world_border(&self) -> WorldBorder {
         self.w.world_border()
     }
+
+    #[inline]
+    fn build_height(&self) -> (i32, i32) {
+        self.w.build_height()
+    }
 }
 
 /// The world with the changes made since `start` on top, recording changes and keeping the

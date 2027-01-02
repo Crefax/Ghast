@@ -297,6 +297,10 @@ impl<S: Copy> BlockView for ModernMemoryWorld<S> {
     fn world_border(&self) -> crate::WorldBorder {
         self.border
     }
+
+    fn build_height(&self) -> (i32, i32) {
+        (self.min_y, self.height)
+    }
 }
 
 /// An empty 26.4 world (overworld build height); unknown ids decode to air.
