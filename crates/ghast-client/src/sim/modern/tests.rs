@@ -829,6 +829,52 @@ fn a_far_teleport_of_the_steered_vehicle_is_answered() {
     }
 }
 
+/// So is a saddled horse's; one without a saddle steers itself, and nothing is answered for it.
+#[test]
+fn a_far_teleport_of_the_steered_horse_is_answered() {
+    use super::super::proto::play::clientbound as cb;
+    use bytes::BufMut;
+    use ghast_protocol::codec::McWrite;
+    for (tracking, saddled) in [(false, true), (true, true), (false, false), (true, false)] {
+        let mut s = ModernSim::test_overworld();
+        s.own.id = 7;
+        if tracking {
+            s.set_entities(Some(ghast_entity::Config::default()));
+        }
+        s.world_packet(&spawn_raw(9, 9, "horse", [0.5, 70.0, 0.5]))
+            .unwrap();
+        s.own.mounts[0].saddled = saddled;
+        let mut b = bytes::BytesMut::new();
+        for v in [9, 1, 7] {
+            b.put_varint(v);
+        }
+        s.world_packet(&RawPacket::new(cb::id::SET_PASSENGERS, b.freeze()))
+            .unwrap();
+        assert_eq!(s.take_reply(), None);
+        let what = format!("tracking {tracking}, saddled {saddled}");
+        for (x, far) in [(20.5, false), (900.5, true)] {
+            let mut b = bytes::BytesMut::new();
+            b.put_varint(9);
+            for v in [x, 70.0, 0.5, 0.0, 0.0, 0.0] {
+                b.put_f64(v);
+            }
+            b.put_f32(30.0);
+            b.put_f32(0.0);
+            b.put_i32(0);
+            b.put_u8(1);
+            s.world_packet(&RawPacket::new(cb::id::ENTITY_TELEPORT, b.freeze()))
+                .unwrap();
+            let answer = (far && saddled).then_some(Outbound::VehicleMove {
+                pos: Vec3::new(x, 70.0, 0.5),
+                yaw: 30.0,
+                pitch: 0.0,
+                on_ground: true,
+            });
+            assert_eq!(s.take_reply(), answer, "{what} to {x}");
+        }
+    }
+}
+
 /// A pen of pigs around a horse does not take what the server said about it; removed ones go.
 /// With and without entity tracking.
 #[test]

@@ -590,3 +590,43 @@ fn spawned(e: &ghast_entity::Entity) -> Option<State> {
         }
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The flags kept of other players do not grow with everybody who ever came near.
+    #[test]
+    fn player_flags_stay_bounded() {
+        use ghast_protocol::v1_8::play::clientbound as cb;
+        let mut s = Sim18::new();
+        s.set_entities(Some(ghast_entity::Config::default()));
+        s.set_nonliving(true);
+        for id in 1..2000 {
+            let p = cb::NamedEntitySpawn {
+                entity_id: id,
+                player_uuid: uuid::Uuid::from_u128(id as u128),
+                x: 0,
+                y: 2048,
+                z: 0,
+                yaw: 0,
+                pitch: 0,
+                current_item: 0,
+                metadata: Vec::new(),
+            };
+            s.world_packet(&RawPacket::from_packet(&p).unwrap())
+                .unwrap();
+            let n = s.nonliving.as_ref().unwrap();
+            assert!(n.flags.contains_key(&id) && n.flags.contains_key(&1));
+            assert!(n.flags.len() <= 65, "{id}: {}", n.flags.len());
+            // (the first one stays)
+            if id > 1 {
+                let gone = cb::EntityDestroy {
+                    entity_ids: vec![id],
+                };
+                s.world_packet(&RawPacket::from_packet(&gone).unwrap())
+                    .unwrap();
+            }
+        }
+    }
+}

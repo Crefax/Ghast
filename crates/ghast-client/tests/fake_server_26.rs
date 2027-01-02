@@ -42,6 +42,9 @@ struct Ids {
     play_sb_pong: i32,
     play_sb_configuration_acknowledged: i32,
     play_sb_player_loaded: i32,
+    play_cb_open_window: i32,
+    play_cb_respawn: i32,
+    play_sb_close_window: i32,
 }
 
 macro_rules! ids {
@@ -67,6 +70,9 @@ macro_rules! ids {
             play_sb_pong: play::serverbound::id::PONG,
             play_sb_configuration_acknowledged: play::serverbound::id::CONFIGURATION_ACKNOWLEDGED,
             play_sb_player_loaded: play::serverbound::id::PLAYER_LOADED,
+            play_cb_open_window: play::clientbound::id::OPEN_WINDOW,
+            play_cb_respawn: play::clientbound::id::RESPAWN,
+            play_sb_close_window: play::serverbound::id::CLOSE_WINDOW,
         }
     }};
 }
@@ -334,6 +340,66 @@ async fn keep_alive_and_reconfiguration(ids: Ids) {
     let mut idle = Idle;
     let (end, ()) = tokio::join!(cl.run(&mut idle), server);
     assert_eq!(end.unwrap(), SessionEnd::ServerClosed);
+}
+
+/// `handleRespawn` closes the container that is open: its packet is the client's answer to the
+/// respawn, once.
+async fn respawn_with_an_open_container(ids: Ids) {
+    let recs = records(ids.fixture);
+    let (l, addr) = listen().await;
+    let server = async {
+        let mut c = login(&l, &recs).await;
+        configuration(&mut c, &recs, &ids).await;
+        play(&mut c, &recs, &ids).await;
+        let respawn = recs
+            .iter()
+            .find(|r| r.state == 4 && r.dir == 0 && r.raw.id == ids.play_cb_respawn)
+            .map_or_else(|| respawn(ids.game.protocol()), |r| r.raw.body.clone());
+        // a chest: window 9, `generic_9x3`, the title "M"
+        c.queue(
+            ids.play_cb_open_window,
+            Bytes::from_static(b"\x09\x02\x08\x00\x01M"),
+        );
+        c.queue(ids.play_cb_ping, int(1));
+        c.queue(ids.play_cb_respawn, respawn.clone());
+        c.queue(ids.play_cb_ping, int(2));
+        c.queue(ids.play_cb_respawn, respawn);
+        c.queue(ids.play_cb_ping, int(3));
+        c.flush().await;
+        let (pong, close) = (ids.play_sb_pong, ids.play_sb_close_window);
+        let mut seen = Vec::new();
+        while seen.len() < 4 {
+            let p = c.next_besides(|id| id != pong && id != close).await;
+            seen.push((p.id, p.body[..].to_vec()));
+        }
+        let ping = |n: i32| (pong, n.to_be_bytes().to_vec());
+        assert_eq!(seen, [ping(1), (close, vec![9]), ping(2), ping(3)]);
+        drop(c);
+    };
+    let cl = client(addr, &ids);
+    let mut idle = Idle;
+    let (end, ()) = tokio::join!(cl.run(&mut idle), server);
+    assert_eq!(end.unwrap(), SessionEnd::ServerClosed);
+}
+
+/// A respawn in the overworld (nothing kept).
+fn respawn(protocol: i32) -> Bytes {
+    let mut b = BytesMut::new();
+    b.put_slice(b"\x00\x13minecraft:overworld");
+    // 26.4 dropped the hashed seed and the debug flag, 26.3 made the game modes VarInts.
+    if protocol < 778 {
+        b.put_i64(0);
+    }
+    if protocol < 777 {
+        b.put_slice(&[0, 0xff]);
+    } else {
+        b.put_slice(&[0, 0xff, 0xff, 0xff, 0xff, 0x0f]);
+    }
+    if protocol < 778 {
+        b.put_u8(0);
+    }
+    b.put_slice(&[0, 0, 0, 63, 0]);
+    b.freeze()
 }
 
 /// A server (a proxy, a queue) holds the client in the first configuration phase for 40 s,
@@ -627,6 +693,11 @@ macro_rules! version {
             #[tokio::test]
             async fn keep_alive_and_reconfiguration() {
                 super::keep_alive_and_reconfiguration(ids()).await;
+            }
+
+            #[tokio::test]
+            async fn respawn_with_an_open_container() {
+                super::respawn_with_an_open_container(ids()).await;
             }
 
             #[tokio::test(start_paused = true)]
