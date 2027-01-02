@@ -244,6 +244,39 @@ describe('the world worker', () => {
     expect(page.meshes.get('0,1,0')!.passes[1]).toBe(5);
   });
 
+  describe('a column that comes again with other biomes', () => {
+    const grass: At = (_x, y) => (y < 0 ? f.id.grass_block : 0);
+    /** All columns in biome 0, and the middle one again in biome `id` with the blocks `at`. */
+    async function again(kind: 'column' | 'cells', id: number, at: At): Promise<{ page: Page; meshed: string[] }> {
+      const page = new Page(f), of = (n: number): ColumnData['biomes'] => (kind === 'column' ? { kind, ids: new Uint8Array(256).fill(n) } : { kind, sections: [n, new Uint8Array(64).fill(n)] });
+      const biomes = [0xff0000, 0x00ff00].map((color, n) => ({ id: n, name: `b${n}`, temperature: 0.5, downfall: 0.5, water: color, grass: color, foliage: color }));
+      await page.send({ type: 'init', id: '26.4.1', family: 'modern', blocks: f.data, states: stateFile(f.table), biomes, colormaps: new ArrayBuffer(0) });
+      await page.send({ type: 'world', epoch: 1, minY: -16, height: 32, sky: true, view: 3 });
+      await page.load(grass, SQUARE(2), { biomes: of(0) });
+      await page.settle();
+      const n = page.batches.flat().length;
+      await page.load(at, [[0, 0]], { biomes: of(id) });
+      await page.settle();
+      return { page, meshed: page.batches.flat().slice(n) };
+    }
+    /** Corners of a section that are all green. */
+    const green = (page: Page, name: string): number => { const { words } = page.meshes.get(name)!; let n = 0; for (let v = 0; v < words.length / 4; v++) { const { r, g } = readVertex(words, v); if (g > 0 && r === 0) n++; } return n; };
+
+    it('has their colours, and its neighbours the blend', async () => {
+      const one: At = (x, y, z) => (x === 8 && y === 0 && z === 8 ? stone : grass(x, y, z));
+      for (const kind of ['column', 'cells'] as const) for (const at of [grass, one]) {
+        const { page, meshed } = await again(kind, 1, at);
+        expect(green(page, '0,0,0')).toBeGreaterThan(500);
+        expect(green(page, '1,0,0')).toBe(0);
+        expect(meshed).toEqual(expect.arrayContaining(SQUARE(1).map(([x, z]) => `${x},0,${z}`)));
+      }
+    });
+
+    it('costs nothing when they are the same', async () => {
+      for (const kind of ['column', 'cells'] as const) expect((await again(kind, 0, grass)).meshed).toEqual([]);
+    });
+  });
+
   it('says nothing of an old world after a new one has begun', async () => {
     const page = await new Page(f).start();
     await page.load(ground, SQUARE(2));

@@ -102,9 +102,7 @@ export class Engine {
       case 'biomes': {
         const slot = w.store.column(m.cx, m.cz), biomes = biomeData(decodeBiomes(await body(m)));
         if (slot < 0) break;
-        w.store.setBiomes(slot, biomes);
-        w.tints.forget();
-        for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const s = w.store.column(m.cx + dx, m.cz + dz); if (s >= 0) w.schedule.again(s); }
+        this.biomes(w, slot, biomes);
         this.heights(w, slot);
         break;
       }
@@ -176,8 +174,7 @@ export class Engine {
     if (old >= 0) {
       const few = this.changesTo(w, old, data);
       if (few) {
-        store.setBiomes(old, data.biomes);
-        w.tints.forget();
+        this.biomes(w, old, data.biomes);
         this.blocks(w, few);
         // (what is not in the new column is gone, also when its block is the same)
         const tiles = new Map<string, { x: number; y: number; z: number; data: ColumnTile | null }>();
@@ -203,6 +200,14 @@ export class Engine {
     this.boxIfNear(data.cx * 16 + 8, data.cz * 16 + 8, 8);
     this.rimTimer?.();
     this.rimTimer = this.host.after(RIM_MS, () => { this.rimTimer = null; w.schedule.openRim(); this.pump(); });
+  }
+
+  /** Other biomes for a column: its colours change, and those of the columns around, into which they blend. */
+  private biomes({ store, tints, schedule }: World, slot: number, biomes: ColumnData['biomes']): void {
+    if (store.hasBiomes(slot, biomes)) return;
+    store.setBiomes(slot, biomes);
+    tints.forget();
+    for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const s = store.column(store.cx[slot] + dx, store.cz[slot] + dz); if (s >= 0) schedule.again(s); }
   }
 
   /** The blocks in which a column that comes again differs from the one that is here, or null when they are many. */

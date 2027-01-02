@@ -320,6 +320,21 @@ export class Store {
 
   // ---- biomes and rain --------------------------------------------------------------------------------------
 
+  /** Whether a column has these biomes. */
+  hasBiomes(slot: number, biomes: ColumnData['biomes']): boolean {
+    type Ids = ArrayLike<number> | number | null;
+    const same = (a: Ids, b: Ids): boolean => {
+      if (a === b) return true;
+      if (a === null || b === null || typeof a === 'number' || typeof b === 'number' || a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+      return true;
+    };
+    if (biomes.kind === 'column') return same(this.biomes2d[slot], biomes.ids);
+    if (this.biomes2d[slot]) return false;
+    for (let sy = 0; sy < this.rows; sy++) if (!same(this.biomes3d[slot * this.rows + sy], biomes.sections[sy] ?? 0)) return false;
+    return true;
+  }
+
   /** Puts new biomes over a column's. */
   setBiomes(slot: number, biomes: ColumnData['biomes']): void {
     this.biomes2d[slot] = biomes.kind === 'column' ? biomes.ids : null;
