@@ -365,23 +365,6 @@ pub fn chat_to_plain(json: &str) -> String {
     ghast_protocol::chat::strip_formatting(&ghast_protocol::chat::to_plain_text(json))
 }
 
-/// `text` as a JSON text component.
-pub(crate) fn text_json(text: &str) -> String {
-    let mut s = String::with_capacity(text.len() + 12);
-    s.push_str("{\"text\":\"");
-    for c in text.chars() {
-        match c {
-            '"' => s.push_str("\\\""),
-            '\\' => s.push_str("\\\\"),
-            '\n' => s.push_str("\\n"),
-            c if (c as u32) < 0x20 => s.push_str(&format!("\\u{:04x}", c as u32)),
-            c => s.push(c),
-        }
-    }
-    s.push_str("\"}");
-    s
-}
-
 /// Game mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum GameMode {
@@ -972,7 +955,7 @@ pub enum ConfigInbound {
     Ping(i32),
     /// Configuration is done: answer and enter play.
     Finish,
-    /// The server ends the connection (plain text).
+    /// The server ends the connection (the reason as a JSON text component).
     Disconnect(String),
     /// The packs the server can skip sending data for.
     SelectKnownPacks(Vec<KnownPack>),

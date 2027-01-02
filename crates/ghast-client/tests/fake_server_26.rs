@@ -454,13 +454,47 @@ async fn kick_or_close_during_reconfiguration(ids: Ids) {
         let want = if kick {
             SessionEnd::Kicked {
                 reason: "full \"today\"".to_owned(),
-                json: "{\"text\":\"\u{a7}cfull \\\"today\\\"\"}".to_owned(),
+                json: "\"\u{a7}cfull \\\"today\\\"\"".to_owned(),
             }
         } else {
             SessionEnd::ServerClosed
         };
         assert_eq!(end.unwrap(), want);
     }
+
+    // A component with a key and a colour, in play: the session end has all of it.
+    let recs = records(ids.fixture);
+    let (l, addr) = listen().await;
+    let server = async {
+        let mut c = login(&l, &recs).await;
+        configuration(&mut c, &recs, &ids).await;
+        play(&mut c, &recs, &ids).await;
+        let mut b = BytesMut::new();
+        b.put_u8(10);
+        for (key, value) in [
+            ("translate", "multiplayer.disconnect.idling"),
+            ("color", "red"),
+        ] {
+            b.put_u8(8);
+            for s in [key, value] {
+                b.put_u16(u16::try_from(s.len()).unwrap());
+                b.put_slice(s.as_bytes());
+            }
+        }
+        b.put_u8(0);
+        c.send(ids.play_cb_kick, b.freeze()).await;
+        c.until_closed().await;
+    };
+    let mut idle = Idle;
+    let cl = client(addr, &ids);
+    let (end, ()) = tokio::join!(cl.run(&mut idle), server);
+    let Ok(SessionEnd::Kicked { json, .. }) = end else {
+        panic!("{end:?}");
+    };
+    assert_eq!(
+        json,
+        r#"{"translate":"multiplayer.disconnect.idling","color":"red"}"#
+    );
 
     let recs = records(ids.fixture);
     let (l, addr) = listen().await;

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use super::proto::{configuration, handshaking, login, play};
 use bytes::{Bytes, BytesMut};
-use ghast_protocol::chat::nbt_to_plain_text;
+use ghast_protocol::chat::{nbt_to_json, nbt_to_plain_text};
 use ghast_protocol::nbt::AnonNbt;
 use ghast_protocol::types::{ByteString, LpVec3};
 use ghast_protocol::{DecodeError, EncodeError, FrameEncoder, McWrite, PacketFilter, RawPacket};
@@ -371,11 +371,6 @@ fn pack_offer(
     }
 }
 
-/// A disconnect reason as the JSON text component the session end reports.
-fn reason_json(nbt: &AnonNbt) -> ByteString {
-    ByteString::from(crate::common::text_json(&plain(nbt)))
-}
-
 /// The vanilla en_us pattern of a chat type, with `%1` the sender and `%2` the content (and
 /// `%3` the target where the type has one).
 fn chat_pattern(chat_type: &str) -> &'static str {
@@ -672,7 +667,7 @@ impl ClientVersion for Marker {
             cc::id::PING => ConfigInbound::Ping(raw.decode_as::<cc::Ping>()?.id),
             cc::id::FINISH_CONFIGURATION => ConfigInbound::Finish,
             cc::id::DISCONNECT => {
-                ConfigInbound::Disconnect(plain(&raw.decode_as::<cc::Disconnect>()?.reason))
+                ConfigInbound::Disconnect(nbt_to_json(&raw.decode_as::<cc::Disconnect>()?.reason))
             }
             cc::id::SELECT_KNOWN_PACKS => {
                 let p: cc::SelectKnownPacks = raw.decode_as()?;
@@ -1202,7 +1197,8 @@ impl ClientVersion for Marker {
                 })
             }
             cb::id::KICK_DISCONNECT => {
-                Inbound::Disconnect(reason_json(&raw.decode_as::<cb::KickDisconnect>()?.reason))
+                let p: cb::KickDisconnect = raw.decode_as()?;
+                Inbound::Disconnect(ByteString::from(nbt_to_json(&p.reason)))
             }
             cb::id::ENTITY_VELOCITY => {
                 let p: cb::EntityVelocity = raw.decode_as()?;

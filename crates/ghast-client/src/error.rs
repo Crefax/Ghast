@@ -11,7 +11,9 @@ pub enum SessionEnd {
     Kicked {
         /// The reason as plain text.
         reason: String,
-        /// The reason as the server sent it (chat JSON).
+        /// The reason as the server sent it (chat JSON; 26.x sends NBT, written here as the same
+        /// component in JSON). A kick by a translation key keeps the key
+        /// ([`ghast_protocol::chat::json_translation`]).
         json: String,
     },
     /// The server closed the connection without a reason.

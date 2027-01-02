@@ -822,13 +822,18 @@ where
             }
         }
     };
-    if let ConfigEnd::Transfer { host, port } = end {
-        // Sent on during the configuration state: the connection closes.
-        drop((rd, wr));
-        return Ok((
-            SessionEnd::Transferred { host, port },
-            Carried::take::<V>(&mut wire, Duration::ZERO),
-        ));
+    match end {
+        ConfigEnd::Play => {}
+        ConfigEnd::Transfer { host, port } => {
+            // Sent on during the configuration state: the connection closes.
+            drop((rd, wr));
+            return Ok((
+                SessionEnd::Transferred { host, port },
+                Carried::take::<V>(&mut wire, Duration::ZERO),
+            ));
+        }
+        // Never in play: a refused login.
+        ConfigEnd::Kicked(json) => return Err(ClientError::LoginRefused(chat_to_plain(&json))),
     }
     log::info!("[{name}] logged in to {address} ({})", client.version);
     // Play packets already received go to a buffer of their own.
@@ -937,6 +942,8 @@ enum ConfigEnd {
         /// Target port.
         port: u16,
     },
+    /// The server ended the connection: its reason (a JSON text component).
+    Kicked(String),
 }
 
 /// How the login ended.
@@ -1193,7 +1200,7 @@ where
                     log::debug!("configuration done ({} registries)", registries.len());
                     return Ok(ConfigEnd::Play);
                 }
-                ConfigInbound::Disconnect(reason) => return Err(ClientError::LoginRefused(reason)),
+                ConfigInbound::Disconnect(json) => return Ok(ConfigEnd::Kicked(json)),
                 ConfigInbound::SelectKnownPacks(packs) => {
                     // The vanilla packs of this version family (the server's own patch).
                     let known: Vec<KnownPack> = packs
@@ -2005,19 +2012,19 @@ where
             self.close().await;
             return Ok(Some(SessionEnd::Shutdown));
         };
-        let end = match end {
+        match end {
             // The login is long over: a kick or a close here ends the session as in play.
-            Err(ClientError::LoginRefused(text)) => {
-                let json = crate::common::text_json(&text);
+            Ok(ConfigEnd::Kicked(json)) => {
                 let reason = chat_to_plain(&json);
                 log::warn!("[{}] kicked: {reason}", self.engine.name());
                 return Ok(Some(SessionEnd::Kicked { reason, json }));
             }
             Err(ClientError::LoginClosed) => return Ok(Some(SessionEnd::ServerClosed)),
-            r => r?,
-        };
-        if let ConfigEnd::Transfer { host, port } = end {
-            return Ok(Some(SessionEnd::Transferred { host, port }));
+            Ok(ConfigEnd::Transfer { host, port }) => {
+                return Ok(Some(SessionEnd::Transferred { host, port }));
+            }
+            Ok(ConfigEnd::Play) => {}
+            Err(e) => return Err(e),
         }
         self.dec.set_detach_frames(false);
         self.dec.rehome();
