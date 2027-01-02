@@ -195,6 +195,10 @@ pub struct Capabilities {
     /// the living flags that follow ([`Capabilities::living_flags_drive_use`]); 1.8 – 1.16.5 stop
     /// nothing (the use runs until release or finish).
     pub spectator_switch_stops_use: bool,
+    /// Switching to spectator stops the vertical motion: 26.x `LocalPlayer.onGameModeChanged`
+    /// (called for our own entry of the tab list, which the server updates right before the game
+    /// event).
+    pub spectator_switch_stops_fall: bool,
     /// The client's attack reads the held item's knockback enchantment level
     /// (`EnchantmentHelper.getKnockback`, 1.8 – 1.16.5): with knockback the attacker slows down
     /// on the client too. 26.1 / 26.2 `LivingEntity.getKnockback` runs the data-driven
@@ -369,6 +373,7 @@ pub(crate) const V1_8_9: Capabilities = Capabilities {
     drop_prediction: false,
     spectator_block_click_swings: true,
     spectator_switch_stops_use: false,
+    spectator_switch_stops_fall: false,
     attack_knockback_enchantment: true,
     respawn_keeps_attribute_bases: false,
     respawn_resets_health: false,
@@ -464,6 +469,7 @@ pub(crate) const V26_1: Capabilities = Capabilities {
     chat_acknowledgements: true,
     client_entity_push: true,
     spectator_block_click_swings: false,
+    spectator_switch_stops_fall: true,
     attack_knockback_enchantment: false,
     respawn_keeps_attribute_bases: true,
     respawn_resets_health: true,

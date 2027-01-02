@@ -181,7 +181,20 @@ pub(super) fn game_state(c: &mut Core, sim: &mut (impl Sim + ?Sized), reason: u8
         }
         8 => c.shown.weather.event(reason, value),
         3 => {
+            let was = c.game_mode;
             c.game_mode = GameMode::from_wire(value as u8);
+            if c.opts.caps.spectator_switch_stops_fall
+                && c.game_mode == GameMode::Spectator
+                && was != GameMode::Spectator
+            {
+                sim.velocity(
+                    Vec3 {
+                        y: 0.0,
+                        ..sim.velocity_now()
+                    },
+                    false,
+                );
+            }
             sim.spectator(c.game_mode == GameMode::Spectator);
             game_mode_abilities(c, sim);
             // (No version: 26.x ServerPlayer.setGameMode(SPECTATOR) calls stopUsingItem, and the

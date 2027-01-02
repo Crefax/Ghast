@@ -408,6 +408,28 @@ fn health_above_zero_revives() {
     }
 }
 
+/// 26.x `LocalPlayer.onGameModeChanged`: a player who turns spectator stops falling; the other mode
+/// changes, a repeated one and the older versions leave the motion.
+#[test]
+fn spectator_mode_stops_the_fall_on_26() {
+    let mode = |value: f32| Inbound::GameState { reason: 3, value };
+    for v in all_versions() {
+        let mut e = joined(v);
+        let falling = Vec3::new(0.25, -0.5, 0.125);
+        let speed = |e: &Engine<Box<dyn Sim>>| {
+            let v = e.sim.velocity_now();
+            (v.x, v.y, v.z)
+        };
+        let stops = v.caps().configuration_state;
+        for (to, stops) in [(1.0, false), (3.0, stops), (3.0, false), (0.0, false)] {
+            e.sim.velocity(falling, false);
+            e.handle(mode(to));
+            let y = if stops { 0.0 } else { falling.y };
+            assert_eq!(speed(&e), (falling.x, y, falling.z), "{v:?} to {to}");
+        }
+    }
+}
+
 /// A join's player has the default attack attributes until the server sends its own.
 #[test]
 fn join_resets_the_attack_attributes() {
