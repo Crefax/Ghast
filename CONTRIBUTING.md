@@ -1,6 +1,12 @@
 # Contributing
 
-Thanks for helping. Please read [ARCHITECTURE.md](ARCHITECTURE.md) first.
+**Bug reports and feature requests are very welcome**: please [open an issue](https://github.com/Crefax/Ghast/issues/new/choose),
+for a bug with the Minecraft version and the steps to reproduce it.
+
+**Pull requests are limited to collaborators.** Every change has to be checked against the real vanilla client and on live
+servers, and that takes longer than most changes themselves. If you want to work on something, say so in an issue first.
+
+The rest of this file is for working on the code, in a fork of your own too. Please read [ARCHITECTURE.md](ARCHITECTURE.md) first.
 
 ## Build and test
 

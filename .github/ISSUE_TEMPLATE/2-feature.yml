@@ -1,0 +1,33 @@
+name: Feature or Minecraft version
+description: Something ghast cannot do yet, or a version it does not speak
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For a Minecraft version, please look first whether somebody has [asked for it already](https://github.com/Crefax/Ghast/issues?q=is%3Aissue+label%3Aenhancement) and add a 👍 there.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What is it about
+      options:
+        - A Minecraft version
+        - Bot API (actions, events, helpers)
+        - Path finder and movement
+        - Inventory and windows
+        - Viewer
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: want
+    attributes:
+      label: What do you want to do
+      description: The goal rather than the solution, for example "my bot should refill its hotbar from a shulker box". For a version, say which one exactly and which parts you need.
+    validations:
+      required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: How do you do it today
+      description: A workaround, or the same thing in another library, if there is one.

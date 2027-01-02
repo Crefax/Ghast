@@ -1,0 +1,20 @@
+name: Question
+description: How do I do this, or why does it behave like that
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The [documentation](https://docs.rs/ghast), the [guide](https://github.com/Crefax/Ghast/tree/main/docs/book/src) and the [examples](https://github.com/Crefax/Ghast/tree/main/crates/ghast/examples) answer many questions.
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+      description: With the code you have so far, if there is any. Remove passwords, tokens, proxy logins and private server addresses.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: ghast and Minecraft version
+      placeholder: ghast 0.9.9, Minecraft 1.16.5

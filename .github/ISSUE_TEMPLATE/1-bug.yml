@@ -1,0 +1,73 @@
+name: Bug report
+description: Something does the wrong thing, crashes, hangs or gets flagged
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. **Remove passwords, tokens, proxy logins and private server addresses** from code and logs: issues are public.
+  - type: input
+    id: ghast
+    attributes:
+      label: ghast version
+      description: From `Cargo.lock`, or `cargo tree -i ghast`. Please try the newest release first.
+      placeholder: 0.9.9
+    validations:
+      required: true
+  - type: dropdown
+    id: minecraft
+    attributes:
+      label: Minecraft version the bot uses
+      multiple: true
+      options:
+        - 1.8.9
+        - 1.12.1 / 1.12.2
+        - 1.16.2 / 1.16.3
+        - 1.16.4 / 1.16.5
+        - 26.1.x
+        - 26.2
+        - 26.3
+        - 26.4 / 26.4.1
+        - Not tied to a version
+    validations:
+      required: true
+  - type: input
+    id: server
+    attributes:
+      label: Server
+      description: Software and version, a proxy in front (Velocity, BungeeCord, ViaVersion) and an anticheat, as far as you know.
+      placeholder: Paper 1.16.5 behind Velocity, GrimAC
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens, and what should happen
+      description: If you can, say what the vanilla client does in the same place. That is what ghast is measured against.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce it
+      description: The smallest code that shows it, and what has to stand where in the world (blocks, items, commands).
+      placeholder: |
+        1. `/setblock 0 4 2 minecraft:anvil`
+        2. ...
+
+        ```rust
+        bot.open_container(pos).await?;
+        ```
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: The error or panic in full. ghast writes through the `log` crate, so with a logger such as `env_logger` run it with `RUST_LOG=debug`. The part around the problem is enough.
+      render: text
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: Linux aarch64 (Raspberry Pi 5), Rust 1.89
