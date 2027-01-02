@@ -29,7 +29,7 @@ fn state_query_modern(raw: u32, m: &crate::hands::Mining) -> Option<BlockQuery> 
         harvest_tools: &[],
         selection: None,
         stairs: None,
-        activates: activates_1_16(s.block().name()),
+        activates: super::blocks::activates(s),
     })
 }
 
@@ -144,7 +144,7 @@ impl WorldView for ModernSim {
             harvest_tools: &[],
             selection: outline_box(s),
             stairs: None,
-            activates: activates_1_16(s.block().name()),
+            activates: super::blocks::activates(s),
         })
     }
 

@@ -1208,14 +1208,16 @@ pub(super) fn touches_block(
         .any(|x| cells(bb.min_y, bb.max_y).any(|y| cells(bb.min_z, bb.max_z).any(|z| at(x, y, z))))
 }
 
-/// 1.16 blocks whose `onUse` succeeds for a plain right click (GUIs, doors,
-/// switches, …). Name-based approximation of vanilla's per-block `use` overrides.
+/// 1.16.5 and 26.x blocks whose `onUse` / `useWithoutItem` / `useItemOn` succeeds for a plain right
+/// click whatever the hand holds (GUIs, doors, switches, …). Name-based approximation of vanilla's
+/// per-block `use` overrides; the later versions' blocks (the crafter, the copper chests, the
+/// decorated pot) are no names of 1.16.5.
 #[cfg(any(feature = "v1_16_5", ghast_modern))]
 pub(super) fn activates_1_16(name: &str) -> bool {
     const EXACT: &[&str] = &[
         "chest",
-        "trapped_chest",
-        "ender_chest",
+        "crafter",
+        "decorated_pot",
         "crafting_table",
         "furnace",
         "blast_furnace",
@@ -1256,6 +1258,7 @@ pub(super) fn activates_1_16(name: &str) -> bool {
         "sweet_berry_bush",
     ];
     EXACT.contains(&name)
+        || name.ends_with("_chest")
         || name.ends_with("_shulker_box")
         || name == "shulker_box"
         || name.ends_with("_bed")

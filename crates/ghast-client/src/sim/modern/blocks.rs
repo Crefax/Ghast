@@ -196,6 +196,16 @@ impl ModernSim {
                 ..crate::sim::predict::PlaceRules::default()
             };
         }
+        let clicked = self.world.block_state(q.pos.x, q.pos.y, q.pos.z);
+        // VaultBlock.useItemOn: an active vault takes any item (SUCCESS_SERVER: the server swings)
+        if q.held.is_some() && !q.sneaking && clicked.is_some_and(active_vault) {
+            return crate::sim::predict::PlaceRules {
+                block_packet: Some(true),
+                used: Some(true),
+                no_swing: true,
+                ..crate::sim::predict::PlaceRules::default()
+            };
+        }
         let p = crate::sim::predict::PlaceSent {
             pos: q.pos,
             face: q.face,
@@ -220,16 +230,28 @@ impl ModernSim {
                 block_passes: false,
             },
             _ => crate::sim::predict::PlaceRules {
-                block_passes: self
-                    .world
-                    .block_state(q.pos.x, q.pos.y, q.pos.z)
-                    .is_some_and(|s| {
-                        s.block() == super::data::Block::BELL && !bell_rings(s, q.face, q.hit_y)
-                    }),
+                // (a vault does nothing for an empty hand)
+                block_passes: clicked.is_some_and(|s| {
+                    active_vault(s)
+                        || (s.block() == super::data::Block::BELL
+                            && !bell_rings(s, q.face, q.hit_y))
+                }),
                 ..crate::sim::predict::PlaceRules::default()
             },
         }
     }
+}
+
+/// A vault that takes a key now (`VaultState.ACTIVE`).
+fn active_vault(s: BlockState) -> bool {
+    use super::data::{Block, Property};
+    s.block() == Block::VAULT && s.get(Property::VaultState) == Some("active")
+}
+
+/// Whether a right click with an item in the hand activates the block
+/// ([`BlockQuery::activates`]).
+pub(super) fn activates(s: BlockState) -> bool {
+    activates_1_16(s.block().name()) || active_vault(s)
 }
 
 /// `BellBlock.useWithoutItem` (`onHit` with `isProperHit`): a click rings the bell (SUCCESS)

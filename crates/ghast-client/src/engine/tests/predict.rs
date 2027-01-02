@@ -939,6 +939,66 @@ fn bell_rings_only_on_its_spot() {
     }
 }
 
+/// Right clicks on blocks 1.16.5 does not have: the crafter, the copper chests and the decorated
+/// pot take the click of a full and an empty hand with a swing of the client's; an active vault
+/// takes that of a full hand without one (`SUCCESS_SERVER`), and no other. No item is used after a
+/// click that was taken, and nothing is placed.
+#[test]
+fn right_clicks_on_the_newer_blocks() {
+    for v in modern_versions() {
+        let stone = modern_item(v, "stone");
+        let pos = BlockPos::new(8, 63, 8);
+        // (block state, taken with stone, taken with an empty hand, the client swings)
+        for (name, full, empty, swings) in [
+            ("crafter", true, true, true),
+            ("copper_chest", true, true, true),
+            ("waxed_oxidized_copper_chest", true, true, true),
+            ("decorated_pot", true, true, true),
+            ("vault[vault_state=active]", true, false, false),
+            ("vault[vault_state=inactive]", false, false, false),
+        ] {
+            for holds in [true, false] {
+                let what = format!("{v:?} {name} holds {holds}");
+                let mut e = modern(v);
+                let t = Instant::now();
+                let raw = block_update(v, pos, state(v, name));
+                e.sim.world_packet(&raw).unwrap();
+                let q = e.sim.block_query(pos.x, pos.y, pos.z).unwrap();
+                assert_eq!(q.activates, full, "{what}");
+                let stack = holds.then(|| ghast_inventory::Stack::new(stone, 16, 0));
+                e.core.inv.on_set_slot_modern(0, 0, 36, stack);
+                let mut out = Vec::new();
+                for k in 0..30 {
+                    e.outbound().clear();
+                    e.note_inbound(t);
+                    let mut b = Script(|ctx: &mut TickContext<'_>| {
+                        ctx.set_aim(0.0, 90.0);
+                        ctx.set_buttons(Buttons {
+                            left: false,
+                            right: k == 29,
+                        });
+                    });
+                    e.tick(&mut b, t);
+                    out = std::mem::take(e.outbound());
+                }
+                let any = |f: fn(&Outbound) -> bool| out.iter().any(f);
+                assert!(any(|o| matches!(o, Outbound::Place { .. })), "{what}");
+                let taken = if holds { full } else { empty };
+                if taken {
+                    assert!(!any(|o| matches!(o, Outbound::UseItem { .. })), "{what}");
+                    let count = e.core.inv.held().map_or(0, |s| s.count());
+                    assert_eq!(i32::from(count), if holds { 16 } else { 0 }, "{what}");
+                }
+                let swung = any(|o| matches!(o, Outbound::Swing));
+                // (26.3+: a swing of the hand is no packet; an inactive vault has stone placed on it)
+                if v.caps().sends_swing && (taken || !holds) {
+                    assert_eq!(swung, taken && swings, "{what}");
+                }
+            }
+        }
+    }
+}
+
 /// A placement the server refuses with its ack alone: the block shows at once and goes when
 /// the ack comes; an accepted one (the server's update, then the ack) never flickers.
 #[test]
