@@ -86,6 +86,8 @@ pub(crate) mod flag {
     /// A right click on it opens a window, tunes it, ...: no block is placed against it unless
     /// the player sneaks (of the full cubes only; no others are placed against).
     pub(crate) const ACTIVATES: u32 = 1 << 29;
+    /// Broken over a block or a liquid it leaves water behind (ice, frosted ice).
+    pub(crate) const MELTS: u32 = 1 << 30;
 }
 
 /// The planner's view of one block state.
@@ -449,6 +451,7 @@ fn classify(f: &Facts<'_>) -> Class {
             flags |= AVOID_FLOOR;
         }
         "farmland" | "turtle_egg" => flags |= FRAGILE,
+        "ice" | "frosted_ice" => flags |= MELTS,
         "sand" | "red_sand" | "gravel" | "anvil" | "chipped_anvil" | "damaged_anvil"
         | "dragon_egg" | "suspicious_sand" | "suspicious_gravel" => flags |= FALLING,
         n if n.ends_with("concrete_powder") => flags |= FALLING,

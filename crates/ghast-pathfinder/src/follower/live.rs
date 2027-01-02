@@ -15,6 +15,7 @@ const USE_TICKS: f64 = 40.0;
 pub(super) fn with_player<I: Io + ?Sized>(ctx: &I, search: Search, kit: &Kit) -> Search {
     let search = search
         .with_dig_table(kit.dig.clone())
+        .with_creative(ctx.creative())
         .with_place_budget(kit.blocks);
     // Sprinting needs food above 6; a sprinting gap jump needs more (the controller's
     // `SPRINT_JUMP_FOOD`): offering one the controller refuses costs a replan at its edge.

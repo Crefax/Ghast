@@ -73,7 +73,9 @@ pub struct Config {
     /// Dig through blocks in the way (default off): tunnels, jump-ups into dug space,
     /// straight down ([`MoveKind::DigDown`]) and staircases down (a [`MoveKind::Descend`]
     /// with digs). The follower digs with the hotbar's best tool for each block and prices the
-    /// digs by it (`FollowConfig::with_tools`).
+    /// digs by it (`FollowConfig::with_tools`). Never dug are blocks beside or under water and
+    /// lava, and ice that would leave water behind: over a block or a liquid, also with a silk
+    /// touch tool (the follower digs it in creative mode).
     pub dig: Option<DigCost>,
     /// Place blocks, at this cost in ticks per block (default off): fill a one-deep hole,
     /// bridge over a gap (sneaking to the edge, placing against the side of the floor block),
@@ -111,6 +113,8 @@ pub struct Config {
     /// With [`Config::dig`], the break ticks per block state ([`Search::with_dig_ticks`]);
     /// `None`: the linear [`DigCost`] estimate.
     pub(crate) dig_ticks: Option<DigTicks>,
+    /// Broken ice leaves water behind (not in creative mode).
+    pub(crate) ice_melts: bool,
 }
 
 /// Break ticks per raw block state (see [`Search::with_dig_ticks`]); compared by pointer.
@@ -339,6 +343,7 @@ impl Default for Config {
             sprint_jumps: true,
             jump_wait: 0.0,
             dig_ticks: None,
+            ice_melts: true,
         }
     }
 }
@@ -421,6 +426,7 @@ impl Config {
         self.dig.as_ref().map(|cost| Digging {
             cost,
             ticks: self.dig_ticks.as_ref(),
+            melts: self.ice_melts,
         })
     }
     /// Placing blocks: filling holes, bridging, towering up (cost in ticks per block; None =
@@ -1467,6 +1473,14 @@ impl Search {
         self
     }
 
+    /// A player in creative mode: broken ice leaves nothing behind. Call before the first
+    /// [`Search::step`].
+    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    pub(crate) fn with_creative(mut self, creative: bool) -> Search {
+        self.cfg.ice_melts = !creative;
+        self
+    }
+
     /// Plans with gap jumps that have to wait `ticks` at their take-off. Call before the first
     /// [`Search::step`].
     #[cfg_attr(not(feature = "client"), allow(dead_code))]
@@ -2221,6 +2235,8 @@ fn floor_penalty(s: &Spot, per_block: f64) -> f64 {
 pub(crate) struct Digging<'a> {
     cost: &'a DigCost,
     ticks: Option<&'a DigTicks>,
+    /// [`Config::ice_melts`].
+    melts: bool,
 }
 
 fn dig_cost<S: BlockSource + ?Sized>(
@@ -2247,6 +2263,15 @@ fn dig_cost<S: BlockSource + ?Sized>(
         {
             return None;
         }
+    }
+    // Ice becomes water over a block or a liquid (vanilla: unless the tool has silk touch, in the
+    // nether, and in creative mode), and air over a hole.
+    if d.melts
+        && c.has(flag::MELTS)
+        && g.class(p[0], p[1] - 1, p[2])
+            .has(flag::SOLID | flag::WATER | flag::LAVA)
+    {
+        return None;
     }
     let ticks = match d.ticks {
         None => d.cost.ticks_per_hardness * f64::from(c.hardness),
