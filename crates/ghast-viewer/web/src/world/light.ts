@@ -50,7 +50,9 @@ export class Light {
 
   /**
    * Takes back what a loaded column gave its neighbours, before other data for it is stored. A column that goes
-   * for good keeps its light in the neighbours: the world does not end there.
+   * for good keeps its light in the neighbours: the world does not end there. So what a source had lit beyond its
+   * column stays when the source is removed while the column is away, until a block changes there or the neighbours
+   * are loaded again: to take it back, each column that comes back would have to light all those around it anew.
    */
   withdraw(slot: number): void {
     const { store } = this, { rows } = store;

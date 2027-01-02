@@ -19,7 +19,8 @@ dash cam and replays on the same page.
   are drawn (26.1 / 26.2 / 26.3 / 26.4 with the `v26_1` / `v26_2` / `v26_3` / `v26_4` features, on
   by default), each with the blocks, light, sky, entities, items, particles, HUD, fonts and texts of its
   own version, at the world's full height. 26.3's render-only packets (`add_transient_block`,
-  `post_effects`) are not shown.
+  `post_effects`) are not shown. The page works the light out itself: when a torch near the border of a chunk
+  is removed while that chunk is out of view, its glow stays in the chunk beside it until something changes there.
 - Recordings made by releases up to 0.9.2 still play. They hold blocks and items of 1.8.9 only, so that
   is what they show, whatever the bot played: newer ones as a look-alike, the 256 rows around the bot.
 
