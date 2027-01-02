@@ -9,7 +9,7 @@
 use std::sync::{Arc, Mutex};
 
 #[cfg(feature = "pathfinder")]
-use ghast_pathfinder::{FollowStatus, Follower, Goal};
+use ghast_pathfinder::{FollowStatus, Follower, Goal, MoveKind};
 
 use crate::executor::{Bot, lock};
 
@@ -33,6 +33,8 @@ pub struct Walk {
     planning: bool,
     paused: bool,
     entity: Option<i32>,
+    /// One of the next two moves is a jump over a gap ([`Walks::jumping`]).
+    jumping: bool,
 }
 
 /// The path of a walk.
@@ -194,6 +196,16 @@ impl Walks {
         Some(going.unwrap_or(last).walk.clone())
     }
 
+    /// Whether a walk is at a jump over a gap: in the air over it, on the run to it, or a move
+    /// before that (the walks of this tick may come later in it). An item use that begins then
+    /// takes the speed the jump was checked with.
+    pub(crate) fn jumping(&self) -> bool {
+        let l = lock(&self.0);
+        l.all
+            .iter()
+            .any(|e| e.walk.jumping && !e.walk.paused && !e.lost)
+    }
+
     fn number(&self) -> u64 {
         let mut l = lock(&self.0);
         l.last += 1;
@@ -329,6 +341,7 @@ impl Track {
                 planning: false,
                 paused: false,
                 entity,
+                jumping: false,
             },
         }
     }
@@ -371,6 +384,10 @@ impl Track {
             self.walk.route = Arc::new(route);
         }
         self.walk.done = path.map_or(0, |_| f.steps_done());
+        self.walk.jumping = path.is_some_and(|p| {
+            let mut next = p.steps.iter().skip(self.walk.done).take(2);
+            next.any(|s| matches!(s.kind, MoveKind::Parkour { .. }))
+        });
         self.walk.planning = f.is_planning();
         self.walk.paused = f.is_paused();
         self.walks.put(self.session, self.id, &self.walk);

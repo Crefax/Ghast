@@ -124,6 +124,9 @@ const CHANGE_TICKS: u32 = 20;
 /// change (5 s: a lagging server).
 const ANSWER_TICKS: u32 = 100;
 
+/// Ticks [`Bot::consume`] waits at most for a walk to get over a gap jump and the run to it.
+const JUMP_TICKS: u32 = 60;
+
 /// Ticks after the press within which a use that ends may have met the living flags of the use
 /// before it ([`Bot::consume`]): a tick or two, and one for a task that reads a tick late.
 const EARLY_CUT: u64 = 4;
@@ -544,6 +547,10 @@ impl Bot {
     /// [`Error::WouldActivate`]). With plugins, the hands are not handed to another owner
     /// while eating (only by force after the yield limit; the eating then starts over).
     ///
+    /// While a walk of the bot ([`Bot::walk`]) is at a jump over a gap it waits for the landing,
+    /// three seconds at most: an item in use takes the speed the jump needs. The other ways to
+    /// use an item ([`Bot::activate_item`], [`Bot::right_click`], the buttons) do not wait.
+    ///
     /// ```no_run
     /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
     /// if bot.health().food < 18 {
@@ -561,6 +568,17 @@ impl Bot {
     }
 
     async fn consume_in(&self, h: &Hold, mark: Mark) -> Result<(), Error> {
+        // A walk of this bot that leaves the hands alone (or is this owner's own) goes on
+        // meanwhile. It starts no run to a gap jump with an item in use, but one under way is
+        // lost by it: the jump first. Not for good (the jump may wait for something itself).
+        for _ in 0..JUMP_TICKS {
+            if !self.lock().walks.jumping() {
+                break;
+            }
+            self.next_tick().await;
+            self.check(mark)?;
+            h.point(true).await?;
+        }
         let (before, pressed, hand) = h
             .with(|ctx| -> Result<(u64, u64, _), Error> {
                 let held = ctx.inventory().held().ok_or(Error::NothingHeld)?;

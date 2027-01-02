@@ -1484,6 +1484,74 @@ async fn follow_path_around_a_wall<P: Proto>() {
     ok(&ext);
 }
 
+/// A meal on the way: begun on the run to a jump over four blocks or in its flight, it waits for
+/// the landing (the jump would end in the gap); on plain ground it starts at once.
+#[cfg(feature = "pathfinder")]
+async fn consume_on_the_way_over_a_gap<P: Proto>() {
+    use ghast_ext::pathfinder::{Config, FollowConfig, Follower, Goal, Pathfinder};
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(5).await;
+        bot.equip("bread").await?;
+        for (to, flying) in [(24, true), (4, false)] {
+            bot.chat("/hungry");
+            bot.timeout(40, bot.wait_until(|ctx| ctx.health().food < 20))
+                .await??;
+            let b = bot.clone();
+            let walk = bot.spawn(async move {
+                let pf = Pathfinder::new(Config::default().with_doors(false));
+                let f = Follower::new(pf, FollowConfig::default());
+                b.goto_with(f, Goal::Block([to, 64, 8])).await
+            });
+            // over the gap (x 13 to 17), or the last blocks before it
+            bot.timeout(
+                200,
+                bot.wait_until(move |ctx| {
+                    let p = ctx.pose();
+                    if flying {
+                        p.pos.x > 12.5 && !p.on_ground
+                    } else {
+                        p.pos.x < 19.0
+                    }
+                }),
+            )
+            .await??;
+            let b = bot.clone();
+            let meal = bot.spawn(async move { b.consume().await });
+            let mut lowest = 64.0f64;
+            while !walk.is_finished() && lowest > 60.0 {
+                lowest = lowest.min(bot.pose().pos.y);
+                bot.next_tick().await;
+            }
+            assert!(lowest > 63.9, "fell to {lowest}, flying {flying}");
+            walk.await??;
+            meal.await??;
+        }
+        // no gap near: at once
+        bot.chat("/hungry");
+        bot.timeout(40, bot.wait_until(|ctx| ctx.health().food < 20))
+            .await??;
+        let b = bot.clone();
+        let walk = bot.spawn(async move { b.goto(Goal::Block([4, 64, 20])).await });
+        bot.timeout(40, bot.wait_until(|ctx| ctx.pose().pos.z > 9.5))
+            .await??;
+        let b = bot.clone();
+        let meal = bot.spawn(async move { b.consume().await });
+        bot.wait_ticks(3).await;
+        assert!(bot.with(|ctx| ctx.using_item()).await?);
+        meal.await??;
+        walk.await?
+    });
+    let mut setup = Setup::flat().item(36, "bread", 5);
+    setup.spawn = [4.5, 64.0, 8.5];
+    for x in 13..17 {
+        for z in -16..32 {
+            setup.blocks.remove(&[x, 63, z]);
+        }
+    }
+    fake::run::<P>(setup, &mut ext, 60).await;
+    ok(&ext);
+}
+
 /// `drop_held` (one, then the rest: the drop key's two statuses) and `right_click` (one use
 /// into the air; one click on a block).
 async fn drop_held_and_right_click<P: Proto>() {
@@ -2604,6 +2672,11 @@ macro_rules! version {
             #[tokio::test]
             async fn fill_bucket_refused_late() {
                 super::fill_bucket_refused_late::<P>().await;
+            }
+            #[cfg(feature = "pathfinder")]
+            #[tokio::test]
+            async fn consume_on_the_way_over_a_gap() {
+                super::consume_on_the_way_over_a_gap::<P>().await;
             }
             #[tokio::test]
             async fn place_read_late() {
