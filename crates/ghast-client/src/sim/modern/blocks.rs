@@ -482,7 +482,7 @@ fn state_from_wire(v: i64) -> BlockState {
 
 /// `Entity.isColliding(pos, state)`: the state's collision shape at `pos` for the player's
 /// context (model offsets, scaffolding, powder snow) overlaps the player's box.
-fn holds_player(state: BlockState, pos: BlockPos, p: &modern::PlayerState) -> bool {
+pub(super) fn holds_player(state: BlockState, pos: BlockPos, p: &modern::PlayerState) -> bool {
     let b = &p.bb;
     modern::state_collides::<Rules>(
         state,

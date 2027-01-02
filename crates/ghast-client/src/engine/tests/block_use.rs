@@ -283,14 +283,35 @@ fn press(
     food: i32,
     sneak: bool,
 ) -> (Vec<Outbound>, bool) {
-    let mut e = modern(v);
-    let t = Instant::now();
     // (a sign holds nobody: it stands in the player)
     let y = if clicked.ends_with("sign") { 64 } else { 63 };
-    let pos = BlockPos::new(8, y, 8);
-    e.sim
-        .world_packet(&block_update(v, pos, state(v, clicked)))
-        .unwrap();
+    let (out, e) = press_at(
+        v,
+        &[(BlockPos::new(8, y, 8), clicked)],
+        90.0,
+        hands,
+        food,
+        sneak,
+    );
+    (out, e.core.hands.using_item())
+}
+
+/// [`press`] among `blocks`, looking south with `pitch`.
+fn press_at(
+    v: GameVersion,
+    blocks: &[(BlockPos, &str)],
+    pitch: f32,
+    hands: [&str; 2],
+    food: i32,
+    sneak: bool,
+) -> (Vec<Outbound>, Engine<Box<dyn Sim>>) {
+    let mut e = modern(v);
+    let t = Instant::now();
+    for &(pos, name) in blocks {
+        e.sim
+            .world_packet(&block_update(v, pos, state(v, name)))
+            .unwrap();
+    }
     e.core.health.food = food;
     for (slot, name) in [(36, hands[0]), (45, hands[1])] {
         let s = (!name.is_empty()).then(|| ghast_inventory::Stack::new(modern_item(v, name), 1, 0));
@@ -301,7 +322,7 @@ fn press(
         e.outbound().clear();
         e.note_inbound(t);
         let mut b = Script(|ctx: &mut TickContext<'_>| {
-            ctx.set_aim(0.0, 90.0);
+            ctx.set_aim(0.0, pitch);
             let mut keys = crate::common::Controls::default();
             keys.sneak = sneak;
             ctx.set_controls(keys);
@@ -313,7 +334,7 @@ fn press(
         e.tick(&mut b, t);
         out = std::mem::take(e.outbound());
     }
-    (out, e.core.hands.using_item())
+    (out, e)
 }
 
 /// (`use_item_on` packets, `use_item` packets, swings)
@@ -383,5 +404,48 @@ fn a_carrot_is_eaten_where_it_does_not_grow() {
         // a block that is no food is placed as before
         let (out, using) = press(v, "stone", ["oak_sapling", ""], 10, false);
         assert_eq!((counts(&out), using), ([1, 0, swing], false), "{v:?}");
+    }
+}
+
+/// Items that reach the water by their own ray, over a pool one block deep: the click on its
+/// wall passes, `use_item` places the lily pad or fills the bucket with the client's swing, and the
+/// off hand has no turn. Beside it a dry floor: nothing happens and the off hand's shield goes up.
+#[test]
+fn lily_pads_and_buckets_use_the_water_surface() {
+    let pool = [
+        (BlockPos::new(8, 63, 10), "water"),
+        (BlockPos::new(8, 62, 10), "stone"),
+    ];
+    for v in modern_versions() {
+        let swing = usize::from(v.caps().sends_swing);
+        for (item, left) in [
+            ("lily_pad", None),
+            ("frogspawn", None),
+            ("bucket", Some("water_bucket")),
+            ("glass_bottle", Some("glass_bottle")),
+        ] {
+            let (out, mut e) = press_at(v, &pool, 39.0, [item, "shield"], 20, false);
+            assert_eq!(counts(&out), [1, 1, swing], "{v:?} {item}");
+            assert!(!e.core.hands.using_item(), "{v:?} {item}");
+            assert_eq!(
+                e.inventory_mut().held().map(ghast_inventory::Stack::id),
+                left.map(|n| modern_item(v, n)),
+                "{v:?} {item}"
+            );
+            let (out, mut e) = press_at(v, &[], 39.0, [item, "shield"], 20, false);
+            assert_eq!(counts(&out), [2, 2, 0], "{v:?} {item}");
+            assert!(e.core.hands.using_item(), "{v:?} {item}");
+            assert_eq!(
+                e.inventory_mut().held().map(ghast_inventory::Stack::id),
+                Some(modern_item(v, item)),
+                "{v:?} {item}"
+            );
+        }
+        // flowing water is no source: nothing to take, nothing holds a pad
+        let flowing = [(pool[0].0, "water[level=1]"), pool[1]];
+        for item in ["lily_pad", "bucket"] {
+            let (out, _) = press_at(v, &flowing, 39.0, [item, ""], 20, false);
+            assert_eq!(counts(&out)[2], 0, "{v:?} {item}");
+        }
     }
 }

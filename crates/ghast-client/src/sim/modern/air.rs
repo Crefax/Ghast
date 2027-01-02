@@ -14,6 +14,13 @@
 //!   block passes; adventure fails; a fluid poured into air succeeds and the hand's stack becomes
 //!   an empty bucket outside creative (`ItemUtils.createFilledResult`). The fluid the client sets
 //!   is left to the server's block update;
+//! - the empty bucket (ray with sources): a source, a waterlogged block, a bubble column or powder
+//!   snow succeeds and the bucket is full on the client, anything else fails; the block itself is
+//!   left to the server;
+//! - glass bottles (ray with sources) succeed on water; the bottle is left to the server, so is
+//!   the dragon's breath (counted as none near);
+//! - lily pads and frogspawn (`PlaceOnWaterBlockItem.use`, ray with sources): placed above the
+//!   water the ray hits; the block is left to the server, the item is used up;
 //! - boats and rafts (`BoatItem.use`, ray with every fluid): no block passes, so does an eye
 //!   inside a pickable entity's box; a boat box (at the hit point) free of blocks, the border and
 //!   the boats / shulkers around succeeds, else fails;
@@ -70,8 +77,36 @@ const WATER_BUCKETS: &[&str] = &[
 enum Fluids {
     /// `ClipContext.Fluid.NONE`.
     None,
+    /// `ClipContext.Fluid.SOURCE_ONLY`.
+    Source,
     /// `SOURCE_ONLY` / `ANY`: a fluid on the ray is not modelled.
     Stop,
+}
+
+/// The ray shape of a source (`FlowingFluid.getShape`: `box(0, 0, 0, 1, 8 / 9, 1)`, the shape the
+/// client keeps per fluid state when it first sees one from its surface).
+static SOURCE: ghast_data::SelectionShape = {
+    const TOP: f64 = (8.0f32 / 9.0) as f64;
+    ghast_data::SelectionShape {
+        cube: false,
+        sizes: [1, 1, 1],
+        xs: &[0.0, 1.0],
+        ys: &[0.0, TOP],
+        zs: &[0.0, 1.0],
+        cells: &[1],
+        empty: false,
+        boxes: &[ghast_data::Aabb::new(0.0, 0.0, 0.0, 1.0, TOP, 1.0)],
+    }
+};
+
+/// The fluid of a state is a source (amount 8, not falling).
+fn is_source(s: BlockState) -> bool {
+    s.phys().fluid() & 0x1f == 8
+}
+
+/// The fluid of a state is water, of any amount.
+fn is_water(s: BlockState) -> bool {
+    s.phys().fluid() >> 6 == 1
 }
 
 impl ModernSim {
@@ -87,6 +122,15 @@ impl ModernSim {
                 Some(h) if h.is_block() => known(AirResult::Success, false, HandChange::Keep),
                 Some(_) => PASS,
             },
+            "bucket" => self.empty_bucket(q),
+            "glass_bottle" => match self.item_ray(q, Fluids::Source) {
+                // (the water bottle comes with the server's slot update)
+                Some(h) if h.is_block() && is_water(self.state_at(h.pos)) => {
+                    known(AirResult::Success, false, HandChange::Keep)
+                }
+                _ => PASS,
+            },
+            "lily_pad" | "frogspawn" => self.on_water(q, name),
             "lava_bucket" => self.bucket(q, false),
             _ if WATER_BUCKETS.contains(&name) => self.bucket(q, true),
             _ if name.ends_with("_boat") || name.ends_with("_raft") => self.boat(q, name),
@@ -190,10 +234,29 @@ impl ModernSim {
                 return Some(None);
             }
             let (o, i) = pick::shapes(state, pos, held_block);
-            if o.shape.empty {
-                return None;
+            let block = if o.shape.empty {
+                None
+            } else {
+                ghast_physics::pick::clip_block(&o, &i, eye, to, pos)
+            };
+            if fluids != Fluids::Source || !is_source(state) {
+                return block.map(Some);
             }
-            ghast_physics::pick::clip_block(&o, &i, eye, to, pos).map(Some)
+            // the nearer one, the block on a tie
+            let source = ghast_physics::pick::PlacedShape::fixed(&SOURCE);
+            let fluid = ghast_physics::pick::clip_shape(&source, eye, to, pos);
+            let far = |h: &Option<BlockHit>| {
+                h.as_ref().map_or(f64::MAX, |h| {
+                    let d: [f64; 3] = std::array::from_fn(|k| eye[k] - h.location[k]);
+                    d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+                })
+            };
+            if far(&block) <= far(&fluid) {
+                block
+            } else {
+                fluid
+            }
+            .map(Some)
         });
         match hit {
             Some(Some(h)) => Some(h),
@@ -207,6 +270,96 @@ impl ModernSim {
                 ),
             )),
         }
+    }
+
+    fn state_at(&self, p: [i32; 3]) -> BlockState {
+        ghast_physics::BlockView::block(&self.world, p[0], p[1], p[2])
+    }
+
+    /// `BucketItem.use` of the empty bucket: a source, a waterlogged block, a bubble column or
+    /// powder snow fills it (`BucketPickup.pickupBlock`), anything else fails.
+    fn empty_bucket(&self, q: &AirQuery<'_>) -> AirAnswer {
+        let Some(hit) = self.item_ray(q, Fluids::Source) else {
+            return AirAnswer::Unknown;
+        };
+        if !hit.is_block() {
+            return PASS;
+        }
+        // Player.mayUseItemAt, as [`ModernSim::bucket`]
+        if q.game_mode == crate::common::GameMode::Adventure {
+            let ty = super::proto::types::SlotComponentType::CAN_PLACE_ON.0;
+            if q.stack.components().is_some_and(|c| c.get(ty).is_some()) {
+                return AirAnswer::Unknown;
+            }
+            return PASS;
+        }
+        let s = self.state_at(hit.pos);
+        let logged = s.get(super::data::Property::Waterlogged) == Some("true");
+        let filled = match s.block().name() {
+            "water" if is_source(s) => "water_bucket",
+            "lava" if is_source(s) => "lava_bucket",
+            "bubble_column" => "water_bucket",
+            "powder_snow" => "powder_snow_bucket",
+            "barrier" if !q.creative => return PASS,
+            _ if logged => "water_bucket",
+            _ => return PASS,
+        };
+        let Some(filled) = super::data::Item::from_name(filled) else {
+            return AirAnswer::Unknown;
+        };
+        // (the block is left to the server's update, as a poured bucket's)
+        AirAnswer::Known(AirUse {
+            result: AirResult::Success,
+            starts: false,
+            blocks: None,
+            hand: HandChange::Exchange {
+                output: ghast_inventory::Stack::new(i32::from(filled.id()), 1, 0),
+                creative_keeps: true,
+            },
+        })
+    }
+
+    /// `PlaceOnWaterBlockItem.use`: the block goes above where the item's own ray ends, over a
+    /// source (a lily pad over ice too) and not into a fluid; else the use fails.
+    fn on_water(&self, q: &AirQuery<'_>, name: &str) -> AirAnswer {
+        use super::block_use::replaceable;
+        let Some(hit) = self.item_ray(q, Fluids::Source) else {
+            return AirAnswer::Unknown;
+        };
+        let mut spot = offset(hit.pos, 1);
+        if !replaceable(self.state_at(spot)) {
+            spot = offset(spot, hit.face as usize);
+            if !replaceable(self.state_at(spot)) {
+                return PASS;
+            }
+        }
+        let below = self.state_at(offset(spot, 0));
+        let ice = name == "lily_pad" && matches!(below.block().name(), "ice" | "frosted_ice");
+        let holds = ice || (is_water(below) && is_source(below));
+        if !holds || self.state_at(spot).phys().fluid() != 0 {
+            return PASS;
+        }
+        // BlockItem.canPlace: nobody in the pad's box (frogspawn has none)
+        if name == "lily_pad" {
+            let at = BlockPos::new(spot[0], spot[1], spot[2]);
+            let pad = super::data::Block::LILY_PAD.default_state();
+            if super::blocks::holds_player(pad, at, &self.player) {
+                return PASS;
+            }
+            if self.entity_in_cell(at) {
+                return AirAnswer::Unknown;
+            }
+        }
+        AirAnswer::Known(AirUse {
+            result: AirResult::Success,
+            starts: false,
+            blocks: None,
+            hand: if q.creative {
+                HandChange::Keep
+            } else {
+                HandChange::UseOne
+            },
+        })
     }
 
     /// `BucketItem.use` of a filled bucket (`water`: its content is water).
