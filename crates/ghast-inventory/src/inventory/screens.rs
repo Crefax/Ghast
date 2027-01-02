@@ -115,6 +115,10 @@ impl Inventory {
     /// The experience level as the client holds it (taking an anvil result lowers it).
     #[must_use]
     pub fn experience_level(&self) -> i32 {
+        #[cfg(modern)]
+        if self.version.is_modern() {
+            return self.w26.xp_level.unwrap_or(0);
+        }
         self.m.xp_level
     }
 

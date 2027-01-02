@@ -159,6 +159,32 @@ fn a_typed_name_ends_with_its_item() {
     }
 }
 
+/// The level of an `experience` packet is the one the caller reads, and a result taken lowers it.
+#[test]
+fn the_experience_level_is_read() {
+    for v in VERSIONS {
+        let mut inv = anvil(v, &[sword(v, 500, None)]);
+        let id = match v {
+            Version::V26_1 => ghast_protocol::v26_1::play::clientbound::id::EXPERIENCE,
+            Version::V26_2 => ghast_protocol::v26_2::play::clientbound::id::EXPERIENCE,
+            Version::V26_3 => ghast_protocol::v26_3::play::clientbound::id::EXPERIENCE,
+            _ => ghast_protocol::v26_4::play::clientbound::id::EXPERIENCE,
+        };
+        let mut body = BytesMut::new();
+        body.put_f32(0.25);
+        body.put_varint(17);
+        body.put_varint(400);
+        inv.apply_raw_modern(&ghast_protocol::RawPacket::new(id, body.freeze()))
+            .unwrap();
+        assert_eq!(inv.experience_level(), 17, "{v:?}");
+        shift(&mut inv, 3);
+        inv.anvil_rename("Blade").unwrap().expect("a rename");
+        shift(&mut inv, 2);
+        assert_eq!(inv.experience_level(), 16, "{v:?}");
+        assert_eq!(Inventory::new(v).unwrap().experience_level(), 0, "{v:?}");
+    }
+}
+
 /// The same item taken out and put back: the field shows its own name again.
 #[test]
 fn the_same_item_put_back_lost_its_typed_name() {
