@@ -767,6 +767,68 @@ fn a_ridden_boat_ignores_a_wild_motion() {
     }
 }
 
+/// `ClientPacketListener.handleTeleportEntity`: a teleport of the vehicle the player steers too far
+/// to interpolate is answered at once with the vehicle's new place; a near one, one of another
+/// entity and one of a boat somebody else steers are not.
+#[test]
+fn a_far_teleport_of_the_steered_vehicle_is_answered() {
+    use super::super::proto::play::clientbound as cb;
+    use bytes::BufMut;
+    use ghast_protocol::codec::McWrite;
+    let teleport = |id: i32, x: f64, relative: bool| {
+        let mut b = bytes::BytesMut::new();
+        b.put_varint(id);
+        for v in [x, if relative { 0.0 } else { 70.0 }, 0.5, 0.0, 0.0, 0.0] {
+            b.put_f64(v);
+        }
+        b.put_f32(30.0);
+        b.put_f32(0.0);
+        b.put_i32(if relative { 0b10 } else { 0 });
+        b.put_u8(1);
+        RawPacket::new(cb::id::ENTITY_TELEPORT, b.freeze())
+    };
+    for tracking in [false, true] {
+        for (passengers, steers) in [(vec![7], true), (vec![8, 7], false)] {
+            let mut s = ModernSim::test_overworld();
+            s.own.id = 7;
+            if tracking {
+                s.set_entities(Some(ghast_entity::Config::default()));
+            }
+            for id in [9, 10] {
+                let boat = spawn_raw(id, id as u128, "oak_boat", [0.5, 70.0, 0.5]);
+                s.world_packet(&boat).unwrap();
+            }
+            let mut b = bytes::BytesMut::new();
+            b.put_varint(9);
+            b.put_varint(passengers.len() as i32);
+            for p in &passengers {
+                b.put_varint(*p);
+            }
+            s.world_packet(&RawPacket::new(cb::id::SET_PASSENGERS, b.freeze()))
+                .unwrap();
+            assert_eq!(s.take_reply(), None);
+            let mut answer = |p: RawPacket| {
+                s.world_packet(&p).unwrap();
+                s.take_reply()
+            };
+            let what = format!("tracking {tracking}, steers {steers}");
+            assert_eq!(answer(teleport(9, 20.5, false)), None, "{what}: near");
+            assert_eq!(answer(teleport(10, 900.5, false)), None, "{what}: another");
+            let moved = |x: f64| {
+                steers.then_some(Outbound::VehicleMove {
+                    pos: Vec3::new(x, 70.0, 0.5),
+                    yaw: 30.0,
+                    pitch: 0.0,
+                    on_ground: true,
+                })
+            };
+            assert_eq!(answer(teleport(9, 900.5, false)), moved(900.5), "{what}");
+            // (relative to where it is, y only)
+            assert_eq!(answer(teleport(9, 0.5, true)), moved(0.5), "{what}");
+        }
+    }
+}
+
 /// Boarding a horse-family mount turns the player to the mount's view
 /// (`AbstractHorse.addPassenger`: its `yHeadRotO` / `xRotO`, here the spawn's 135 / 0): the
 /// engine takes that look once before its next turn, and the step rides along it; a boat

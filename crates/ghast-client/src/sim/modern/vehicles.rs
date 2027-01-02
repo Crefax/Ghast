@@ -3,6 +3,16 @@
 
 use super::*;
 
+/// `ServerboundMoveVehiclePacket.fromEntity`.
+fn vehicle_move(pos: [f64; 3], (yaw, pitch): (f32, f32), on_ground: bool) -> Outbound {
+    Outbound::VehicleMove {
+        pos: Vec3::new(pos[0], pos[1], pos[2]),
+        yaw,
+        pitch,
+        on_ground,
+    }
+}
+
 impl ModernSim {
     /// `entity_equipment` of a mount: its saddle slot (slot 7; any item there counts as a saddle,
     /// the item's `equippable` component is not checked); a happy ghast's harness (its body
@@ -148,6 +158,15 @@ impl ModernSim {
                     if far(mount.pos(), to) {
                         mount.server_snap(to, t.yaw, t.pitch);
                         mount.position_passenger_in::<Rules>(p);
+                        // handleTeleportEntity: a jump of the vehicle we steer is answered at
+                        // once with its place.
+                        if mount.controlled() {
+                            self.reply = Some(vehicle_move(
+                                mount.pos(),
+                                (mount.yaw(), mount.pitch()),
+                                mount.on_ground(),
+                            ));
+                        }
                     }
                 } else {
                     mount.server_on_ground(on_ground);
@@ -167,6 +186,13 @@ impl ModernSim {
                     if far(boat.pos(), to) {
                         boat.server_snap(to, t.yaw, t.pitch);
                         boat.position_passenger_in::<Rules>(p);
+                        if boat.controlled() {
+                            self.reply = Some(vehicle_move(
+                                boat.pos(),
+                                (boat.yaw(), boat.pitch()),
+                                boat.on_ground(),
+                            ));
+                        }
                     }
                 } else {
                     boat.server_on_ground(on_ground);
@@ -206,12 +232,7 @@ impl ModernSim {
                     on_ground,
                 }) = reply
                 {
-                    self.reply = Some(Outbound::VehicleMove {
-                        pos: Vec3::new(pos[0], pos[1], pos[2]),
-                        yaw,
-                        pitch,
-                        on_ground,
-                    });
+                    self.reply = Some(vehicle_move(pos, (yaw, pitch), on_ground));
                 }
             }
             return Ok(());
