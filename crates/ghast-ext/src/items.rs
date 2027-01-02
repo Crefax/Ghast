@@ -1197,7 +1197,8 @@ impl Bot {
 
     /// Shift-clicks matching stacks from the player part of the open container into it,
     /// whole stacks, until at least `max` items moved (`None`: all). Returns how many items
-    /// left the player inventory (it stops when the container is full).
+    /// left the player inventory. An item the container has no room for or does not take (a
+    /// shulker box in a shulker box) is left behind, the others go on.
     ///
     /// Fails with [`Error::NoWindow`] when no container is open, also when it is closed in
     /// the middle (by the server, or by an urgent owner with plugins: see
@@ -1255,6 +1256,7 @@ impl Bot {
             start,
             moved: 0,
             tried: Vec::new(),
+            full: Vec::new(),
             regained: false,
         };
         retry!(h, {
@@ -1292,27 +1294,47 @@ impl Bot {
             start,
             moved,
             tried,
+            full,
             ..
         } = t;
         let start = *start;
         while max.is_none_or(|x| *moved < x) {
             let m2 = m.clone();
             let skip = tried.clone();
-            let slot = self
-                .with(move |ctx| -> Result<Option<i16>, Error> {
+            let failed = full.clone();
+            let next = self
+                .with(move |ctx| -> Result<Option<(i16, Stack)>, Error> {
                     let inv = ctx.inventory();
                     if inv.window().is_none() {
                         return Err(Error::NoWindow);
                     }
                     let n = inv.container_len();
-                    let range = if deposit { n..inv.slot_count() } else { 0..n };
+                    let (theirs, ours) = (0..n, n..inv.slot_count());
+                    let (range, other) = if deposit {
+                        (ours, theirs)
+                    } else {
+                        (theirs, ours)
+                    };
+                    let room = |s: &Stack| {
+                        other.clone().any(|i| {
+                            inv.slot(i).is_none_or(|o| {
+                                o.same_item(s) && o.count() < o.max_stack_size(inv.version())
+                            })
+                        })
+                    };
+                    let worth = |s: &Stack| {
+                        failed.is_empty() || !failed.iter().any(|f| f.same_item(s)) && room(s)
+                    };
                     Ok(range
                         .map(|i| i as i16)
                         .filter(|i| !skip.contains(i))
-                        .find(|&i| inv.slot(i as usize).is_some_and(|s| m2.matches(s))))
+                        .find_map(|i| {
+                            let s = inv.slot(i as usize)?;
+                            (m2.matches(s) && worth(s)).then(|| (i, s.clone()))
+                        }))
                 })
                 .await??;
-            let Some(slot) = slot else { break };
+            let Some((slot, stack)) = next else { break };
             self.click_in(h, Click::QuickMove { slot, right: false })
                 .await?;
             tried.push(slot);
@@ -1322,7 +1344,7 @@ impl Bot {
                 .await?;
             let delta = if deposit { start - now } else { now - start };
             if delta == *moved {
-                break; // nothing moved: full
+                full.push(stack);
             }
             *moved = delta;
             if max.is_none_or(|x| *moved < x) {
@@ -1410,6 +1432,10 @@ struct Transfer {
     start: i32,
     moved: i32,
     tried: Vec<i16>,
+    /// Stacks that found no room. Once there is one, no stack like them is tried again (an empty
+    /// slot may be a saddle's or a fuel slot), and another item, once, when the other side has an
+    /// empty slot or a part stack of it.
+    full: Vec<Stack>,
     /// The controls were lost since the last attempt.
     regained: bool,
 }

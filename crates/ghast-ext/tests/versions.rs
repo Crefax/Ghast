@@ -243,6 +243,136 @@ async fn containers<P: Proto>() {
     assert_eq!(log.clicks, vec![(1, 0, 0, 1), (1, 54, 0, 1)]);
 }
 
+/// A stack that finds no room does not hold back another item that has a part stack to go onto;
+/// stacks without one are not clicked.
+async fn transfer_past_a_stack_without_room<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(3).await;
+        let any = || |_: &ghast_client::inventory::Stack| true;
+        bot.open_container(BlockPos::new(10, 64, 8)).await?;
+        assert_eq!(bot.deposit(any(), None).await?, 4);
+        bot.close_window().await?;
+        bot.open_container(BlockPos::new(10, 64, 8)).await?;
+        // (the server sends what it had: the player's inventory is full but for the cobblestone)
+        assert_eq!(bot.withdraw(any(), None).await?, 54);
+        Ok(())
+    });
+    let mut setup = Setup::flat()
+        .block([10, 64, 8], "chest")
+        .item(9, "dirt", 64)
+        .item(10, "bread", 64)
+        .item(11, "cobblestone", 10);
+    for k in 12..45 {
+        setup = setup.item(k, "stone", 64);
+    }
+    let mut chest = vec![(0, "dirt", 64), (1, "cobblestone", 60)];
+    chest.extend((2..27).map(|k| (k, "dirt", 64)));
+    setup.chest = Some(([10, 64, 8], chest));
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    let slots: Vec<i16> = log.clicks.iter().map(|c| c.1).collect();
+    assert_eq!(slots, [27, 29, 0, 1]);
+}
+
+/// Slots that are empty but take none of it (a saddle's, a furnace's) are no room: one click finds
+/// that out, not one per stack, also where a refused shift-click moves the stack within the
+/// player's inventory. And a part stack is filled.
+async fn deposit_into_a_menu_without_room<P: Proto>() {
+    use fake::Menu;
+    // what the menu holds, the item, how many of it go in with how many clicks
+    type Case = (
+        Menu,
+        Vec<(usize, &'static str, i8)>,
+        &'static str,
+        i32,
+        usize,
+    );
+    let full = |n: std::ops::Range<usize>, first: i8| -> Vec<(usize, &'static str, i8)> {
+        n.clone()
+            .map(|k| (k, "dirt", if k == n.start { first } else { 64 }))
+            .collect()
+    };
+    let cases: Vec<Case> = vec![
+        (Menu::Mount, full(2..17, 64), "dirt", 0, 1),
+        (Menu::Mount, full(2..17, 60), "dirt", 4, 2),
+        (Menu::Furnace, vec![], "dirt", 0, 1),
+        (Menu::Chest, full(0..27, 64), "dirt", 0, 1),
+        (Menu::Chest, full(0..27, 60), "dirt", 4, 2),
+    ];
+    for (menu, holds, item, moved, clicks) in cases {
+        // (these menus' rules on 1.16.5 read the server's recipes and tags: this one sends none)
+        if menu != Menu::Chest && P::GAME == ghast_client::GameVersion::V1_16_5 {
+            continue;
+        }
+        let mut ext = Ext::new(move |bot| async move {
+            bot.wait_ticks(3).await;
+            let c = bot.open_container(BlockPos::new(10, 64, 8)).await?;
+            assert_eq!(c.slots, menu.slots(), "{menu:?}");
+            assert_eq!(bot.deposit(item, None).await?, moved, "{menu:?}");
+            Ok(())
+        })
+        .interests(Interests::ENTITIES);
+        let mut setup =
+            Setup::flat()
+                .block([10, 64, 8], "chest")
+                .mob(77, "horse", [12.5, 64.0, 12.5], 10);
+        for k in 9..29 {
+            setup = setup.item(k, "dirt", 64);
+        }
+        setup.menu = menu;
+        setup.chest = Some(([10, 64, 8], holds));
+        let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+        ok(&ext);
+        assert_eq!(log.clicks.len(), clicks, "{menu:?}: {:?}", log.clicks);
+    }
+}
+
+/// An item the menu does not take is left behind, whatever comes after it goes in: one click for
+/// it, one for every stack that moves.
+async fn deposit_past_an_item_the_menu_refuses<P: Proto>() {
+    use fake::Menu;
+    use ghast_client::GameVersion::{V1_8_9, V1_12_2, V1_16_5};
+    let box_name = if P::GAME == V1_12_2 {
+        "white_shulker_box"
+    } else {
+        "shulker_box"
+    };
+    let mut boxes = vec![(9, box_name, 1)];
+    for k in 10..20 {
+        boxes.push((k, "dirt", 64));
+        boxes.push((k + 10, "stone", 64));
+    }
+    let mut fuel: Vec<(usize, &'static str, i8)> = (9..14).map(|k| (k, "dirt", 64)).collect();
+    fuel.extend([(14, "coal", 40), (15, "dirt", 64), (16, "coal", 20)]);
+    // the menu, the player's items, how many move with how many clicks, and is it there
+    let cases = [
+        (Menu::Shulker, boxes, 1280, 21, P::GAME != V1_8_9),
+        // (1.16.5's rules read the server's recipes: this one sends none)
+        (Menu::Furnace, fuel, 60, 3, P::GAME != V1_16_5),
+    ];
+    for (menu, items, moved, clicks, there) in cases {
+        if !there {
+            continue;
+        }
+        let mut ext = Ext::new(move |bot| async move {
+            bot.wait_ticks(3).await;
+            bot.open_container(BlockPos::new(10, 64, 8)).await?;
+            let any = |_: &ghast_client::inventory::Stack| true;
+            assert_eq!(bot.deposit(any, None).await?, moved, "{menu:?}");
+            Ok(())
+        });
+        let mut setup = Setup::flat().block([10, 64, 8], "chest");
+        for (slot, name, count) in items {
+            setup = setup.item(slot, name, count);
+        }
+        setup.menu = menu;
+        setup.chest = Some(([10, 64, 8], vec![]));
+        let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+        ok(&ext);
+        assert_eq!(log.clicks.len(), clicks, "{menu:?}: {:?}", log.clicks);
+    }
+}
+
 async fn find_and_walk<P: Proto>() {
     let mut ext = Ext::new(|bot| async move {
         let found = bot.find_blocks("dirt", 16.0, 10).await?;
@@ -2436,6 +2566,18 @@ macro_rules! version {
             #[tokio::test]
             async fn containers() {
                 super::containers::<P>().await;
+            }
+            #[tokio::test]
+            async fn transfer_past_a_stack_without_room() {
+                super::transfer_past_a_stack_without_room::<P>().await;
+            }
+            #[tokio::test]
+            async fn deposit_into_a_menu_without_room() {
+                super::deposit_into_a_menu_without_room::<P>().await;
+            }
+            #[tokio::test]
+            async fn deposit_past_an_item_the_menu_refuses() {
+                super::deposit_past_an_item_the_menu_refuses::<P>().await;
             }
             #[tokio::test]
             async fn find_and_walk() {

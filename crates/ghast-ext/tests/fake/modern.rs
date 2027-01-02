@@ -308,10 +308,26 @@ macro_rules! modern {
                 )
             }
 
-            fn open_chest(window: u8) -> RawPacket {
+            fn open_menu(window: u8, menu: super::Menu) -> RawPacket {
                 let mut b = BytesMut::new();
                 b.put_varint(i32::from(window));
-                b.put_varint(2); // generic_9x3
+                if menu == super::Menu::Mount {
+                    return RawPacket::from_packet(
+                        &ghast_protocol::$proto::play::clientbound::OpenHorseWindow {
+                            window_id: i32::from(window),
+                            nb_slots: 5, // columns
+                            entity_id: 77,
+                        },
+                    )
+                    .unwrap();
+                }
+                // generic_9x3, furnace, shulker_box (26.4 has the jukebox before the last two)
+                let moved = i32::from(Self::GAME == ghast_client::GameVersion::V26_4);
+                b.put_varint(match menu {
+                    super::Menu::Chest => 2,
+                    super::Menu::Shulker => 20 + moved,
+                    _ => 14 + moved,
+                });
                 nbt_text(&mut b, "Chest");
                 RawPacket::new(
                     ghast_protocol::$proto::play::clientbound::id::OPEN_WINDOW,

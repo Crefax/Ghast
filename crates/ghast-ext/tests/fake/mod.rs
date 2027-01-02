@@ -34,6 +34,29 @@ pub const BOBBER: i32 = 500;
 /// A chest's position and its items (slot, item, count).
 pub type Chest = ([i32; 3], Vec<(usize, &'static str, i8)>);
 
+/// The window the chest opens ([`Setup::menu`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Menu {
+    /// 27 slots.
+    Chest,
+    /// Input, fuel and output.
+    Furnace,
+    /// Mob 77's (a horse): saddle, armour and a chest of 15 slots.
+    Mount,
+    /// 27 slots that take no shulker box (1.11+).
+    Shulker,
+}
+
+impl Menu {
+    pub fn slots(self) -> usize {
+        match self {
+            Menu::Chest | Menu::Shulker => 27,
+            Menu::Furnace => 3,
+            Menu::Mount => 17,
+        }
+    }
+}
+
 /// A slot of the fake inventory: (item name, count).
 pub type Item = Option<(&'static str, i8)>;
 
@@ -46,6 +69,8 @@ pub struct Setup {
     pub inventory: Vec<(usize, &'static str, i8)>,
     /// A chest at this position opens a 27-slot window with these items (slot, item, count).
     pub chest: Option<Chest>,
+    /// Another window than a chest's.
+    pub menu: Menu,
     /// Feet position after the join.
     pub spawn: [f64; 3],
     /// Experience orbs (entity id, position) spawned after the join.
@@ -110,6 +135,7 @@ impl Setup {
             blocks,
             inventory: Vec::new(),
             chest: None,
+            menu: Menu::Chest,
             spawn: [8.5, 64.0, 8.5],
             orbs: Vec::new(),
             mobs: Vec::new(),
@@ -275,7 +301,7 @@ pub trait Proto {
     fn ack(_seq: i32) -> Option<RawPacket> {
         None
     }
-    fn open_chest(window: u8) -> RawPacket;
+    fn open_menu(window: u8, menu: Menu) -> RawPacket;
     /// The legacy click confirm.
     fn confirm(window: u8, action: i16) -> Option<RawPacket>;
     fn spawn_orb(id: i32, p: [f64; 3]) -> RawPacket;
@@ -642,17 +668,18 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
                 } else if let Some((cp, items)) = &setup.chest
                     && *cp == [pos.x, pos.y, pos.z]
                 {
-                    c.queue(&P::open_chest(1));
+                    c.queue(&P::open_menu(1, setup.menu));
                     if !setup.contents_late.is_zero() {
                         c.flush().await;
                         tokio::time::sleep(setup.contents_late).await;
                     }
-                    let mut w: Vec<Item> = vec![None; 63];
+                    let n = setup.menu.slots();
+                    let mut w: Vec<Item> = vec![None; n + 36];
                     for &(s, n, k) in items {
                         w[s] = Some((n, k));
                     }
                     // the player's main (window 0 slots 9..=35) and hotbar (36..=44) follow
-                    w[27..63].copy_from_slice(&inv[9..45]);
+                    w[n..].copy_from_slice(&inv[9..45]);
                     c.queue(&P::items(1, &w));
                 } else if let Some((item, _)) = inv[36 + held as usize]
                     && item.ends_with("_slab")

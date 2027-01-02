@@ -9,7 +9,7 @@ use ghast_protocol::nbt::RawNbt;
 use ghast_protocol::types::{ByteString, Uuid};
 use ghast_protocol::{PacketSet, RawPacket};
 
-use super::{Conn, In, Item, PLAYER, Proto, paletted, section_states};
+use super::{Conn, In, Item, Menu, PLAYER, Proto, paletted, section_states};
 
 fn raw<P: ghast_protocol::Packet>(p: &P) -> RawPacket {
     RawPacket::from_packet(p).unwrap()
@@ -47,6 +47,16 @@ fn legacy_mob(kind: &str) -> u8 {
         "pig" => 90,
         "horse" => 100,
         _ => panic!("no legacy id for {kind}"),
+    }
+}
+
+/// The 1.8 / 1.12 name of a window.
+fn legacy_menu(menu: Menu) -> &'static str {
+    match menu {
+        Menu::Chest => "minecraft:chest",
+        Menu::Furnace => "minecraft:furnace",
+        Menu::Mount => "EntityHorse",
+        Menu::Shulker => "minecraft:shulker_box",
     }
 }
 
@@ -249,13 +259,13 @@ impl Proto for P18 {
         })
     }
 
-    fn open_chest(window: u8) -> RawPacket {
+    fn open_menu(window: u8, menu: Menu) -> RawPacket {
         raw(&ghast_protocol::v1_8::play::clientbound::OpenWindow {
             window_id: window,
-            inventory_type: ByteString::from("minecraft:chest"),
+            inventory_type: ByteString::from(legacy_menu(menu)),
             window_title: json("Chest"),
-            slot_count: 27,
-            entity_id: None,
+            slot_count: menu.slots() as u8,
+            entity_id: (menu == Menu::Mount).then_some(77),
         })
     }
 
@@ -763,13 +773,13 @@ impl Proto for P112 {
         })
     }
 
-    fn open_chest(window: u8) -> RawPacket {
+    fn open_menu(window: u8, menu: Menu) -> RawPacket {
         raw(&ghast_protocol::v1_12_2::play::clientbound::OpenWindow {
             window_id: window,
-            inventory_type: ByteString::from("minecraft:chest"),
+            inventory_type: ByteString::from(legacy_menu(menu)),
             window_title: json("Chest"),
-            slot_count: 27,
-            entity_id: None,
+            slot_count: menu.slots() as u8,
+            entity_id: (menu == Menu::Mount).then_some(77),
         })
     }
 
@@ -1112,10 +1122,24 @@ impl Proto for P116 {
         })
     }
 
-    fn open_chest(window: u8) -> RawPacket {
+    fn open_menu(window: u8, menu: Menu) -> RawPacket {
+        if menu == Menu::Mount {
+            return raw(
+                &ghast_protocol::v1_16_5::play::clientbound::OpenHorseWindow {
+                    window_id: window,
+                    nb_slots: 17,
+                    entity_id: 77,
+                },
+            );
+        }
         raw(&ghast_protocol::v1_16_5::play::clientbound::OpenWindow {
             window_id: i32::from(window),
-            inventory_type: 2, // generic_9x3
+            // generic_9x3, shulker_box, furnace
+            inventory_type: match menu {
+                Menu::Chest => 2,
+                Menu::Shulker => 19,
+                _ => 13,
+            },
             window_title: json("Chest"),
         })
     }
