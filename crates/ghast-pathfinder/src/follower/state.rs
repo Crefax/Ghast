@@ -13,6 +13,20 @@ use crate::world::BorderCells;
 /// A move of a path: the feet blocks it leads from and to.
 pub(super) type Move = ([i32; 3], [i32; 3]);
 
+/// The clicks on a door.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Clicks {
+    /// How many in a row did not let the player through.
+    pub(super) tries: u32,
+    /// The [`Follower::ticks`] of the last one.
+    ///
+    /// [`Follower::ticks`]: super::Follower::ticks
+    pub(super) at: u32,
+    /// The player went through after it, and the server has not moved it since (where the client
+    /// cannot tell that the answer is due, the player may be through a door the server kept shut).
+    pub(super) through: bool,
+}
+
 /// What was counted and learned on the way to the current goal. A pause or a stop leaves it; a
 /// new goal starts another ([`Trip::default`], or [`Trip::retargeted`]).
 #[derive(Clone, Debug)]
@@ -37,6 +51,10 @@ pub(super) struct Trip {
     ///
     /// [`MAX_WORK_TRIES`]: super::hands::MAX_WORK_TRIES
     pub(super) undone: HashMap<[i32; 3], u32>,
+    /// Per door: the clicks on it (see [`MAX_WORK_TRIES`]).
+    ///
+    /// [`MAX_WORK_TRIES`]: super::hands::MAX_WORK_TRIES
+    pub(super) clicks: HashMap<[i32; 3], Clicks>,
     /// Stuck / off-path failures per move.
     pub(super) fails: HashMap<Move, u32>,
     /// Server moves per move.
@@ -79,6 +97,7 @@ impl Default for Trip {
             banned: HashSet::new(),
             refused_moves: HashSet::new(),
             undone: HashMap::new(),
+            clicks: HashMap::new(),
             fails: HashMap::new(),
             setbacks: HashMap::new(),
             loose_setbacks: 0,
@@ -116,6 +135,7 @@ impl Trip {
             banned: self.refused_moves.clone(),
             refused_moves: std::mem::take(&mut self.refused_moves),
             undone: std::mem::take(&mut self.undone),
+            clicks: std::mem::take(&mut self.clicks),
             busy_ticks: self.busy_ticks,
             ..Trip::default()
         }

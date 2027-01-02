@@ -42,6 +42,19 @@ impl<W: BlockSource> BlockSource for Overlay<'_, W> {
 /// Block changes: positions and raw states.
 pub(crate) type BlockChanges = Vec<([i32; 3], u32)>;
 
+/// How the server answers clicks on doors the client opens itself ([`SimIo::doors`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Doors {
+    /// Ticks until the answer.
+    pub(crate) answer: u32,
+    /// It keeps them shut: the answer shuts the door, and a player who has come into it or
+    /// through it is set back to where it clicked.
+    pub(crate) refused: bool,
+}
+
+/// A door the client opened: ticks until the answer, where the player was, the blocks before.
+type Opened = (u32, [f64; 3], BlockChanges);
+
 /// A dig the client predicted, waiting for the server's answer in [`SimIo`].
 struct Predicted {
     /// Ticks until the answer.
@@ -247,6 +260,9 @@ pub(crate) struct SimIo<'w, P: Physics, W: BlockSource> {
     pub(crate) activates: Vec<u32>,
     /// Blocks of [`SimIo::activates`] clicked that way.
     pub(crate) activated: u32,
+    /// The client opens doors with the click (`None`: with the server's answer, two ticks later).
+    pub(crate) doors: Option<Doors>,
+    opened: Option<Opened>,
     digest: Digest,
 }
 
@@ -369,6 +385,8 @@ impl<'w, P: Physics, W: BlockSource> SimIo<'w, P, W> {
             using: 0..0,
             activates: Vec::new(),
             activated: 0,
+            doors: None,
+            opened: None,
             digest: Digest::new(),
         }
     }
@@ -520,6 +538,19 @@ impl<'w, P: Physics, W: BlockSource> SimIo<'w, P, W> {
             self.world.set.insert(pos, raw);
         }
         self.moved = false;
+        if let Some((left, at, before)) = self.opened.take() {
+            if left > 1 {
+                self.opened = Some((left - 1, at, before));
+            } else if self.doors.is_some_and(|d| d.refused) {
+                let inside = before.iter().any(|(p, _)| self.overlaps_player(*p));
+                let passed = Pathfinder::start_block(self.feet()) != Pathfinder::start_block(at);
+                self.world.set.extend(before);
+                if inside || passed {
+                    self.setbacks += 1;
+                    self.teleport_due = Some((1, at));
+                }
+            }
+        }
         for p in &mut self.predicted {
             p.left -= 1;
         }
@@ -748,7 +779,8 @@ impl<'w, P: Physics, W: BlockSource> Io for SimIo<'w, P, W> {
     }
 
     fn predictions_pending(&self) -> bool {
-        !self.predicted.is_empty()
+        // (1.16.5 and older have no answer to a click on a door)
+        !self.predicted.is_empty() || self.opened.is_some() && P::as_modern(&self.state).is_some()
     }
 
     fn set_aim(&mut self, yaw: f32, pitch: f32) {
@@ -886,9 +918,19 @@ impl<'w, P: Physics, W: BlockSource> Io for SimIo<'w, P, W> {
         }
         self.clicks += 1;
         if let Some(changes) = crate::door::toggle(P::VERSION, &self.world, block) {
+            let Some(server) = self.doors else {
+                for (p, raw) in changes {
+                    self.pending.push((2, p, raw));
+                }
+                return true;
+            };
+            let at = P::observe(&self.state).pos;
+            let mut before = Vec::new();
             for (p, raw) in changes {
-                self.pending.push((2, p, raw));
+                before.push((p, self.world.raw_block(p[0], p[1], p[2]).unwrap_or(0)));
+                self.world.set.insert(p, raw);
             }
+            self.opened = Some((server.answer, at, before));
         }
         true
     }

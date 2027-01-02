@@ -2,12 +2,16 @@
 
 use std::ops::ControlFlow;
 
+use ghast_physics::Keys;
+
 use super::body::class_at;
 use super::io::{Io, world_of};
+use super::state::Clicks;
 use super::{FollowStatus, Follower, Phase};
 use crate::Version;
 use crate::class::{flag, table};
 use crate::control::Controller;
+use crate::moves::MoveKind;
 use crate::plan::Place;
 use crate::world::BlockSource;
 
@@ -47,7 +51,18 @@ pub(super) struct Hands {
     /// moment ago must not be clicked again (and so shut) before the server has answered,
     /// whoever asks for it.
     pub(super) place_wait: u32,
+    /// The door clicked last and the [`Follower::ticks`] of the click. The client shows it open at
+    /// once; a server that refuses the click shuts it again, and it is not clicked anew before
+    /// [`CLICK_WAIT`] is over.
+    pub(super) clicked: Option<([i32; 3], u32)>,
 }
+
+/// Ticks between two clicks on one door: it has to answer the first, a second would shut it.
+const CLICK_WAIT: u32 = 20;
+
+/// Ticks after which a click on a door has nothing to do with the one before it: the door let the
+/// player through, and somebody shut it since.
+const CLICKS_IN_A_ROW: u32 = 100;
 
 impl Hands {
     /// Forgets the dig and the place under way (the button is released already). What the
@@ -214,13 +229,68 @@ impl Follower {
             return ControlFlow::Continue(());
         };
         // A second click would close the door again: wait for the server's answer.
+        let now = self.ticks;
+        let clicked = self.hands.clicked.filter(|c| c.0 == b);
         if self.hands.place_wait > 0 {
             self.hands.place_wait -= 1;
-        } else if ctx.activate(b) {
-            self.hands.place_wait = 20;
-            self.trip.worked = true;
+        } else if clicked.is_some_and(|(_, at)| now.wrapping_sub(at) <= CLICK_WAIT) {
+            // It showed open meanwhile, and is shut again.
+        } else {
+            let tries = self.trip.clicks.get(&b);
+            let tries = tries.filter(|c| !c.through && now.wrapping_sub(c.at) <= CLICKS_IN_A_ROW);
+            let tries = tries.map_or(0, |c| c.tries);
+            if tries >= MAX_WORK_TRIES {
+                return ControlFlow::Break(self.refused_work(ctx, "click", b));
+            }
+            if ctx.activate(b) {
+                self.hands.place_wait = CLICK_WAIT;
+                self.hands.clicked = Some((b, now));
+                let clicks = Clicks {
+                    tries: tries + 1,
+                    at: now,
+                    through: false,
+                };
+                self.trip.clicks.insert(b, clicks);
+                self.trip.worked = true;
+            }
         }
         ControlFlow::Continue(())
+    }
+
+    /// Notes that the player went through the door clicked last, once its step is reached.
+    #[inline(always)]
+    pub(super) fn watch_door(&mut self) {
+        let Some((b, _)) = self.hands.clicked else {
+            return;
+        };
+        let Some(c) = self.trip.clicks.get_mut(&b).filter(|c| !c.through) else {
+            return;
+        };
+        let door = MoveKind::Door { block: b };
+        c.through = self.leg.as_ref().is_some_and(|leg| {
+            let done = &leg.ctrl.path().steps[..=leg.ctrl.reached()];
+            done.iter().any(|s| s.kind == door)
+        });
+    }
+
+    /// Phase: the door ahead shows open, and the client knows that the server has not answered
+    /// the click yet (26.x): the player waits in front of it, as long as it did when the door
+    /// opened with the answer only, instead of walking into a door the server keeps shut. The
+    /// older versions cannot tell: there it walks on.
+    #[inline(always)]
+    pub(super) fn door_answer<I: Io + ?Sized>(&mut self, ctx: &mut I) -> Phase {
+        let Some((b, at)) = self.hands.clicked else {
+            return ControlFlow::Continue(());
+        };
+        if self.ticks.wrapping_sub(at) > CLICK_WAIT {
+            return ControlFlow::Continue(());
+        }
+        let ahead = self.ctrl().and_then(Controller::door_ahead) == Some(b);
+        if !ahead || !self.body.held || !ctx.predictions_pending() {
+            return ControlFlow::Continue(());
+        }
+        ctx.set_keys(Keys::NONE);
+        ControlFlow::Break(self.status)
     }
 
     fn place<I: Io + ?Sized>(&mut self, ctx: &mut I, p: Place, version: Version) -> Phase {

@@ -217,8 +217,10 @@ impl Follower {
             self.way_changed(ctx)?;
         }
         self.brake(ctx, &obs)?;
+        self.door_answer(ctx)?;
 
         let (cmd, look) = self.steer(ctx, &obs);
+        self.watch_door();
         let ctrl = self.ctrl().expect("a leg is walked");
         let version = ctrl.path().version;
         match ctrl.progress() {
@@ -298,6 +300,11 @@ impl Follower {
     #[inline(always)]
     fn moved_by_server<I: Io + ?Sized>(&mut self, ctx: &mut I) -> Phase {
         if ctx.moved_by_server() {
+            // Perhaps back in front of a door the server kept shut.
+            self.trip
+                .clicks
+                .values_mut()
+                .for_each(|c| c.through = false);
             let counted = self.count_setback(ctx.observation().pos);
             self.lose_place();
             if counted && let Err(e) = self.count_replan() {
@@ -1090,6 +1097,9 @@ mod ends_tests;
     feature = "v26_4"
 ))]
 mod escape_tests;
+
+#[cfg(all(test, feature = "v1_8", feature = "v1_16_5", feature = "v26_4"))]
+mod door_tests;
 
 #[cfg(all(test, feature = "v1_8", feature = "v26_4"))]
 mod hands_tests;

@@ -1144,6 +1144,15 @@ impl Controller {
         (self.reached + 1 < s.len()).then(|| (s[self.reached].pos, s[self.reached + 1].pos))
     }
 
+    /// The door, gate or trapdoor the next step leads through.
+    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    pub(crate) fn door_ahead(&self) -> Option<[i32; 3]> {
+        match self.path.steps.get(self.reached + 1)?.kind {
+            MoveKind::Door { block } => Some(block),
+            _ => None,
+        }
+    }
+
     fn class<S: BlockSource + ?Sized>(&self, w: &S, p: [i32; 3]) -> Class {
         let t: &Table = table(self.path.version);
         match w.raw_block(p[0], p[1], p[2]) {
