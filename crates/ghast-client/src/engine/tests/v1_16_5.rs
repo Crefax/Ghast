@@ -475,8 +475,8 @@ fn theirs(p: &Value) -> Option<Value> {
 }
 
 /// The tick's movement keys and the use key (right button); then whether the key was pressed on a
-/// block beyond the world border: one the client does not click, and past 29,999,984 (no case has
-/// a smaller border), whatever [`crate::WorldView::in_border`] says.
+/// block beyond the world border: one the client does not click, with the player in reach of
+/// 29,999,984 (no case has a smaller border), whatever [`crate::WorldView::in_border`] says.
 struct Keys(Controls, bool, bool);
 
 impl Behavior for Keys {
@@ -489,14 +489,16 @@ impl Behavior for Keys {
             left: false,
             right: self.1,
         });
-        // (outside adventure and spectator mode `can_dig` is the border alone)
+        // With an item in the hand a press that acts on nothing is one on such a block: a miss
+        // would use the item. (`ctx.target()` is no help: it is the sent pose's, and the press
+        // picks with this tick's look.)
         let on = ctx.press_preview(crate::hands::Button::Right);
-        let past = |k: i32| !(-29_999_984..29_999_984).contains(&k);
+        let at = ctx.pose().pos;
+        let close = |v: f64| v.abs() > 29_999_984.0 - 6.0;
         self.2 = self.1
             && on == crate::hands::PressOutcome::Nothing
-            && ctx
-                .target()
-                .is_some_and(|h| (past(h.pos.x) || past(h.pos.z)) && !ctx.can_dig(h.pos, None));
+            && ctx.inventory().held().is_some()
+            && (close(at.x) || close(at.z));
     }
 }
 
