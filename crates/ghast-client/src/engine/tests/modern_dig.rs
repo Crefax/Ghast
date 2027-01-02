@@ -278,6 +278,8 @@ fn replay(file: &str, own_id: i32, aim: bool) -> DigSummary {
             dimension_nbt: None,
             respawn_screen: true,
         }));
+        // (the oracle starts without a screen)
+        e.core.hands.after_screen = false;
         e.sim.test_set_own_id(own_id);
         // The server's instrument registry (the goat horn cases name its entries by id).
         let mut reg = ghast_inventory::modern::HashRegistries::default();

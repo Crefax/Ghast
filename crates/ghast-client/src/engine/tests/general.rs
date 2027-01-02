@@ -80,7 +80,14 @@ pub(super) fn load(e: &mut Engine<Box<dyn Sim>>, x: i32, z: i32) {
     e.sim.world_packet(&raw).unwrap();
 }
 
+/// In the game without a screen before it, as the oracle's clients start.
 pub(super) fn join(e: &mut Engine<Box<dyn Sim>>) {
+    join_from_screen(e);
+    e.core.hands.after_screen = false;
+}
+
+/// [`join`] as a client comes in: from the loading screen.
+pub(super) fn join_from_screen(e: &mut Engine<Box<dyn Sim>>) {
     e.handle(Inbound::JoinGame(JoinGame {
         entity_id: 7,
         game_mode: GameMode::Survival,

@@ -685,3 +685,43 @@ fn the_first_left_click_after_a_respawn_is_lost() {
         }
     }
 }
+
+/// So does the loading screen of the join itself; the button held down from then on, or pressed
+/// again, reaches the world one tick later.
+#[test]
+fn the_first_left_click_after_the_join_is_lost() {
+    for v in all_versions() {
+        let swung = |out: &[Outbound]| {
+            out.iter()
+                .any(|o| matches!(o, Outbound::Swing | Outbound::Punch))
+        };
+        let press = |hold: bool| {
+            let mut e = engine(v);
+            super::tests::join_from_screen(&mut e);
+            let mut seen: Vec<Vec<Outbound>> = Vec::new();
+            for _ in 0..200 {
+                let mut asked = false;
+                let out = run(&mut e, |ctx| {
+                    asked = true;
+                    let down = hold || !seen.len().is_multiple_of(2);
+                    ctx.set_buttons(Buttons {
+                        left: down,
+                        right: false,
+                    });
+                });
+                if asked {
+                    seen.push(out);
+                }
+                if seen.len() == 4 {
+                    return seen;
+                }
+            }
+            panic!("{v:?}: no tick after the join");
+        };
+        let held = press(true);
+        assert!(!swung(&held[0]) && swung(&held[1]), "{v:?}: {held:?}");
+        // the first press a tick later is no first one
+        let again = press(false);
+        assert!(!swung(&again[0]) && swung(&again[1]), "{v:?}: {again:?}");
+    }
+}

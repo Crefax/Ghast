@@ -56,6 +56,8 @@ pub(super) fn join_game(c: &mut Core, sim: &mut (impl Sim + ?Sized), j: crate::c
     };
     c.screens.sign = None;
     c.reset_player("join game");
+    // The loading screen: the first left click after it is held back.
+    c.hands.after_screen = true;
     c.slot = HotbarSlot::default();
     open_terrain_screen(c);
     sim.reset_player();

@@ -664,6 +664,8 @@ mod v1_8 {
             dimension_nbt: None,
             respawn_screen: true,
         }));
+        // (the oracle starts without a screen)
+        e.core.hands.after_screen = false;
         e.sim.world_packet(&login_packet(mode)).unwrap();
         for r in sc["loaded_chunks"].as_array().unwrap() {
             let r: Vec<i32> = (0..4).map(|k| r[k].as_i64().unwrap() as i32).collect();
@@ -903,6 +905,8 @@ mod v1_12 {
             dimension_nbt: None,
             respawn_screen: true,
         }));
+        // (the oracle starts without a screen)
+        e.core.hands.after_screen = false;
         e.sim.world_packet(&login_packet(mode)).unwrap();
         for r in sc["loaded_chunks"].as_array().unwrap() {
             let r: Vec<i32> = (0..4).map(|k| r[k].as_i64().unwrap() as i32).collect();
@@ -1183,6 +1187,8 @@ pub(in crate::engine) mod v1_16_5 {
             dimension_nbt: None,
             respawn_screen: true,
         }));
+        // (the oracle starts without a screen)
+        e.core.hands.after_screen = false;
         e.sim.world_packet(&login_packet(mode)).unwrap();
         for r in sc["loaded_chunks"].as_array().unwrap() {
             let r: Vec<i32> = (0..4).map(|k| r[k].as_i64().unwrap() as i32).collect();
