@@ -1,7 +1,9 @@
 //! The interpreter on classes of our own (`testdata/Sample.java`) and on damaged ones.
 
+use std::rc::Rc;
+
 use super::class::{ClassFile, Member, signature};
-use super::run::{FaultKind, Policy, Run, STACK, Value, Vm};
+use super::run::{FaultKind, Lambda, Object, Policy, Run, STACK, Value, Vm};
 
 const CLASSES: [(&str, &[u8]); 7] = [
     ("Sample", include_bytes!("testdata/Sample.class")),
@@ -122,6 +124,55 @@ fn every_call_comes_to_an_end() {
             match call(&mut vm, name, desc, &args) {
                 Err(e) => assert_eq!((e.kind, &*e.at), (kind, &*format!("Sample.{name}"))),
                 Ok(v) => assert_eq!((name, v), ("no such method", Value::Unknown)),
+            }
+        }
+    });
+}
+
+/// Function objects that call each other, none of them a method of a class that is run, go no deeper than
+/// methods do.
+#[test]
+fn functions_that_call_functions_have_a_depth() {
+    on_a_big_stack(|| {
+        let of = |name: &str, desc: &str| Member {
+            owner: "java/util/function/Function".into(),
+            name: name.into(),
+            desc: desc.into(),
+        };
+        let and_then = of(
+            "andThen",
+            "(Ljava/util/function/Function;)Ljava/util/function/Function;",
+        );
+        let apply = of("apply", "(Ljava/lang/Object;)Ljava/lang/Object;");
+        let identity = of("identity", "()Ljava/util/function/Function;");
+        // f.andThen(identity) again and again, and f::apply of f::apply of ...
+        for by_reference in [false, true] {
+            for (links, fits) in [(1, true), (100, true), (700_000, false)] {
+                let mut vm = vm(Vec::new(), 10_000_000, 10_000_000);
+                let last = vm.call_static(&identity, Vec::new()).unwrap();
+                let mut f = last;
+                for _ in 0..links {
+                    f = if by_reference {
+                        let (kind, target, bound) = (9, apply.clone(), vec![f]);
+                        let l = Lambda {
+                            kind,
+                            target,
+                            bound,
+                        };
+                        vm.add(Object::Lambda(Rc::new(l))).unwrap()
+                    } else {
+                        vm.call(&and_then, vec![f, last]).unwrap()
+                    };
+                }
+                let got = vm.apply(f, &[Value::Int(7)]).map_err(|e| e.kind);
+                let want = if fits {
+                    Ok(Value::Int(7))
+                } else {
+                    Err(FaultKind::Depth)
+                };
+                assert_eq!(got, want, "{links} {by_reference}");
+                // and it is as good as new
+                assert_eq!(vm.apply(last, &[Value::Int(8)]).unwrap(), Value::Int(8));
             }
         }
     });

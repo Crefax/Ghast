@@ -13,9 +13,9 @@
 //! - a jump that depends on an unknown value goes as if it was 0, false, until that looks like a loop
 //!   without an end.
 //!
-//! Steps, depth and memory have limits, so a damaged jar gives an error. They do not stop one that was made
-//! to get past them: lambdas that call lambdas do not count as depth, and a string is made before it is paid
-//! for. What is downloaded is checked by its SHA-1; a jar somebody configures is theirs to trust.
+//! Steps, depth (of methods and of function objects) and memory have limits, so a damaged jar gives an error.
+//! They do not stop everything that was made to get past them: a string is made before it is paid for. What is
+//! downloaded is checked by its SHA-1; a jar somebody configures is theirs to trust.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -957,14 +957,21 @@ impl<'a> Vm<'a> {
     }
 
     fn call_lambda(&mut self, l: &Lambda, args: &[Value]) -> Run<Value> {
+        // (one may call the next without a method of a class that is run in between)
+        if self.depth >= MAX_DEPTH {
+            return Err(FaultKind::Depth.into());
+        }
         let args = [&l.bound, args].concat();
-        match l.kind {
+        self.depth += 1;
+        let result = match l.kind {
             5 | 9 => self.invoke(How::Virtual, &l.target, args),
             6 => self.invoke(How::Static, &l.target, args),
             7 => self.invoke(How::Special, &l.target, args),
             8 => self.construct(&l.target.owner, &l.target.desc, &args),
             _ => natives::call_own(self, l, &args[l.bound.len()..]),
-        }
+        };
+        self.depth -= 1;
+        result
     }
 
     fn run(&mut self, class: ClassId, method: usize, args: Vec<Value>) -> Run<Value> {
