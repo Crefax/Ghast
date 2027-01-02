@@ -130,6 +130,7 @@ impl ClientVersion for V1_12_2 {
             .with(cb::id::POSITION)
             .with(cb::id::HELD_ITEM_SLOT)
             .with(cb::id::GAME_STATE_CHANGE)
+            .with(cb::id::CAMERA)
             .with(cb::id::OPEN_WINDOW)
             .with(cb::id::CLOSE_WINDOW)
             .with(cb::id::TRANSACTION)
@@ -426,6 +427,7 @@ impl ClientVersion for V1_12_2 {
                 }
             }
             cb::id::ANIMATION => return super::animation(raw, 2),
+            cb::id::CAMERA => return super::set_camera(raw),
             cb::id::OPEN_SIGN_ENTITY => Inbound::OpenSign(crate::sign::SignEditor::new(
                 raw.decode_as::<cb::OpenSignEntity>()?.location,
                 true,

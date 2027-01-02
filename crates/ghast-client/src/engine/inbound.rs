@@ -207,6 +207,7 @@ impl<S: Sim> Engine<S> {
                 }
             }
             Inbound::UseBed { .. } | Inbound::WakeUp(_) | Inbound::ArmSwing { .. } => {}
+            Inbound::SetCamera(id) => set_camera(c, &*sim, id),
             Inbound::Time(t) => c.time.update(&t, sim.day_clock()),
             Inbound::Health(h) => health_update(c, sim, h),
             Inbound::Death(d) => {

@@ -262,9 +262,12 @@ pub(crate) struct Core {
     entity_push_sim: bool,
     /// The screens the inventory does not know: the sign editor, sleep, a dialog.
     screens: Screens,
-    /// A sign editor or a dialog is open, the player sleeps or is dead ([`Screens::takes_buttons`]
-    /// or `dead`; [`Core::update_rare`]): the one flag the tick tests for all of them, so a living
-    /// bot that does none of them pays one branch where it would test each.
+    /// The entity a spectator looks through (`isCamera()` is false then).
+    camera: Option<i32>,
+    /// A sign editor or a dialog is open, the player sleeps, is dead or looks through another
+    /// entity ([`Screens::takes_buttons`], `dead` or `camera`; [`Core::update_rare`]): the one flag
+    /// the tick tests for all of them, so a living bot that does none of them pays one branch where
+    /// it would test each.
     rare: bool,
     /// Rare per-tick work armed where it is asked for ([`armed`] bits; a bit may stay set after
     /// its work is gone, its handler checks again): the plain tick tests one byte for all of it
@@ -449,6 +452,7 @@ impl Core {
             entity_push,
             entity_push_sim: entity_push,
             screens: Screens::default(),
+            camera: None,
             rare: false,
             armed: if budget { armed::BUDGET } else { 0 }
                 | if history { armed::HISTORY } else { 0 },
@@ -458,10 +462,16 @@ impl Core {
         }
     }
 
-    /// Recomputes [`Core::rare`] after `screens.sign`, `screens.sleeping` or `dead` changed.
+    /// Recomputes [`Core::rare`] after one of the screens, `dead` or `camera` changed.
     #[inline]
     pub(super) fn update_rare(&mut self) {
-        self.rare = self.screens.takes_buttons() || self.dead;
+        self.rare = self.rare_now();
+    }
+
+    /// What [`Core::rare`] has to be.
+    #[inline]
+    fn rare_now(&self) -> bool {
+        self.screens.takes_buttons() || self.dead || self.camera.is_some()
     }
 
     /// A new client player entity (join, respawn): `lastReported*` zero, looking along yaw -180
@@ -479,6 +489,7 @@ impl Core {
         self.aimed = false;
         self.open_window = 0;
         self.dead = false;
+        self.camera = None;
         self.update_rare();
         self.hands.reset();
         self.hands.attack_speed = self.attack.speed;

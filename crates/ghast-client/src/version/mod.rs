@@ -624,6 +624,12 @@ pub(crate) fn animation(raw: &RawPacket, wake: u8) -> Result<Option<Inbound>, De
     })
 }
 
+/// `camera` / `set_camera`: the entity id, on every version.
+pub(crate) fn set_camera(raw: &RawPacket) -> Result<Option<Inbound>, DecodeError> {
+    let id = ghast_protocol::Reader::new(&raw.body).read_varint()?;
+    Ok(Some(Inbound::SetCamera(id)))
+}
+
 /// Truncates `s` to at most `max` UTF-16 units (Java's `String.length()`), at a character
 /// boundary.
 pub(crate) fn truncate_utf16(s: &str, max: usize) -> &str {

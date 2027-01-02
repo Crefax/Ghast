@@ -465,6 +465,80 @@ fn a_dead_player_stops_ticking() {
     }
 }
 
+/// `set_camera`: while the client looks through another entity its keys do not move the player and
+/// no movement packet goes out; the sneak key is told, teleports are answered. Its own id, and a
+/// respawn, give the eyes back; an entity the tracker does not know changes nothing.
+#[test]
+fn a_spectator_looking_through_an_entity_sends_no_movement() {
+    use super::tests_combat::{Kind, put};
+    let camera = |e: &mut Engine<Box<dyn Sim>>, id: u8| {
+        let raw = RawPacket::new(0, bytes::Bytes::copy_from_slice(&[id]));
+        e.handle(crate::version::set_camera(&raw).unwrap().unwrap());
+    };
+    let moves = |out: &[Outbound]| {
+        out.iter()
+            .filter(|o| matches!(o, Outbound::Move(_)))
+            .count()
+    };
+    let sneaks = |out: &[Outbound]| {
+        out.iter()
+            .filter(|o| matches!(o, Outbound::EntityAction { .. } | Outbound::PlayerInput(_)))
+            .count()
+    };
+    let keys = |sneak: bool| Controls {
+        forward: true,
+        sneak,
+        ..Controls::default()
+    };
+    for v in all_versions() {
+        let mut e = joined(v);
+        e.handle(Inbound::GameState {
+            reason: 3,
+            value: 3.0,
+        });
+        for _ in 0..5 {
+            tick(&mut e, |_| {});
+        }
+        let at = e.core.pose.pos;
+        camera(&mut e, 42);
+        for _ in 0..30 {
+            let out = tick(&mut e, |ctx| {
+                assert_eq!(ctx.camera_entity(), Some(42));
+                ctx.set_controls(keys(false));
+            });
+            assert_eq!(moves(&out), 0, "{v:?}: {out:?}");
+        }
+        let now = e.core.pose.pos;
+        assert_eq!((now.x, now.z), (at.x, at.z), "{v:?}: the keys do nothing");
+        let out = tick(&mut e, |ctx| ctx.set_controls(keys(true)));
+        assert_eq!((moves(&out), sneaks(&out)), (0, 1), "{v:?}: {out:?}");
+        // the server gives the eyes back: a teleport, then the camera packet
+        place(&mut e);
+        let answers = std::mem::take(e.outbound());
+        assert!(!answers.is_empty(), "{v:?}");
+        camera(&mut e, 7);
+        let out = tick(&mut e, |ctx| {
+            assert_eq!(ctx.camera_entity(), None);
+            ctx.set_controls(keys(false));
+        });
+        assert_eq!(moves(&out), 1, "{v:?}: {out:?}");
+        camera(&mut e, 42);
+        respawn(&mut e, "0");
+        assert_eq!(e.core.camera, None, "{v:?}");
+
+        let mut e = joined(v);
+        e.sim.set_entities(crate::client::entity_config(
+            crate::Interests::ENTITY_TRACKING,
+            v.caps(),
+        ));
+        camera(&mut e, 42);
+        assert_eq!(e.core.camera, None, "{v:?}: unknown");
+        put(&mut e, 42, Kind::Zombie, Vec3::new(10.5, 64.0, 8.5));
+        camera(&mut e, 42);
+        assert_eq!(e.core.camera, Some(42), "{v:?}");
+    }
+}
+
 /// 26.x `LocalPlayer.onGameModeChanged`: a player who turns spectator stops falling; the other mode
 /// changes, a repeated one and the older versions leave the motion.
 #[test]

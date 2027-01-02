@@ -1318,6 +1318,9 @@ pub enum Inbound {
         /// The off hand's arm (1.9+).
         off_hand: bool,
     },
+    /// The client looks through this entity from now on (`camera` / `set_camera`; its own id: its
+    /// own eyes again). The server sends it to spectators.
+    SetCamera(i32),
 }
 
 /// One attribute of a 1.9 – 1.16 entity properties packet: base and modifiers

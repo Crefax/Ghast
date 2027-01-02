@@ -134,6 +134,7 @@ impl ClientVersion for V1_16_5 {
             .with(cb::id::FACE_PLAYER)
             .with(cb::id::HELD_ITEM_SLOT)
             .with(cb::id::GAME_STATE_CHANGE)
+            .with(cb::id::CAMERA)
             .with(cb::id::OPEN_WINDOW)
             .with(cb::id::OPEN_HORSE_WINDOW)
             .with(cb::id::CLOSE_WINDOW)
@@ -202,6 +203,7 @@ impl ClientVersion for V1_16_5 {
     fn decode_play(raw: &RawPacket, (): &mut ()) -> Result<Option<Inbound>, DecodeError> {
         Ok(Some(match raw.id {
             cb::id::ANIMATION => return super::animation(raw, 2),
+            cb::id::CAMERA => return super::set_camera(raw),
             cb::id::KEEP_ALIVE => {
                 Inbound::KeepAlive(raw.decode_as::<cb::KeepAlive>()?.keep_alive_id)
             }

@@ -298,7 +298,8 @@ pub(super) fn movement_controls(c: &mut Core) -> Controls {
     }
 }
 
-/// [`movement_controls`] with a sign editor or a dialog open, asleep or dead ([`Core::rare`]).
+/// [`movement_controls`] with a sign editor or a dialog open, asleep, dead or looking through
+/// another entity ([`Core::rare`]).
 #[cold]
 #[inline(never)]
 fn rare_controls(c: &mut Core) -> Controls {
@@ -307,6 +308,13 @@ fn rare_controls(c: &mut Core) -> Controls {
         Controls::NONE
     } else if c.opts.gui_releases_keys && (c.inv.gui_open() || c.screens.sign_or_dialog()) {
         screen_controls(c)
+    } else if c.camera.is_some() {
+        // `tickNewAi`: the keys do not move a player who looks through another entity; sneaking is
+        // how it asks for its own eyes back
+        Controls {
+            sneak: c.controls.sneak,
+            ..Controls::NONE
+        }
     } else {
         c.controls
     }

@@ -942,6 +942,7 @@ impl ClientVersion for Marker {
             .with(cb::id::STEP_TICK)
             .with(cb::id::HELD_ITEM_SLOT)
             .with(cb::id::GAME_STATE_CHANGE)
+            .with(cb::id::CAMERA)
             .with(cb::id::OPEN_WINDOW)
             .with(cb::id::OPEN_HORSE_WINDOW)
             .with(cb::id::CLOSE_WINDOW)
@@ -1036,6 +1037,7 @@ impl ClientVersion for Marker {
             cb::id::PING => Inbound::Ping(raw.decode_as::<cb::Ping>()?.id),
             // (26.3+: passes the filter only while we sleep, and for an entity tracker)
             cb::id::ANIMATION => return crate::version::animation(raw, super::WAKE_UP_ANIMATION),
+            cb::id::CAMERA => return crate::version::set_camera(raw),
             cb::id::LOGIN => {
                 let p: cb::Login = raw.decode_as()?;
                 let w = &p.world_state;

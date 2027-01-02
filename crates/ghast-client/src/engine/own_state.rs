@@ -224,6 +224,20 @@ pub(super) fn game_state(c: &mut Core, sim: &mut (impl Sim + ?Sized), reason: u8
     }
 }
 
+/// `set_camera` (`MinecraftClient.setCameraEntity`): a spectator looks through an entity, or through
+/// its own eyes again. An entity the client does not know changes nothing; without entity tracking
+/// every one counts as known.
+#[cold]
+#[inline(never)]
+pub(super) fn set_camera(c: &mut Core, sim: &(impl Sim + ?Sized), id: i32) {
+    if id == c.entity_id {
+        c.camera = None;
+    } else if sim.entities().is_none_or(|t| t.get(id).is_some()) {
+        c.camera = Some(id);
+    }
+    c.update_rare();
+}
+
 /// The local game mode's abilities (`GameType.updatePlayerAbilities`, every version: on a join, a
 /// respawn and a game mode change, before the server's own abilities packet): creative may fly,
 /// builds instantly and is invulnerable; spectator may fly, is invulnerable and flies; survival

@@ -340,6 +340,15 @@ impl TickContext<'_> {
         self.core.dead
     }
 
+    /// The entity the player looks through: a spectator that clicked it, or that a command made
+    /// spectate it. Meanwhile the movement keys do nothing and no movement packets go out, as in
+    /// vanilla; the sneak key ends it (the server answers with a teleport to where the player then
+    /// is). The crosshair stays the player's own. `None`: its own eyes.
+    #[must_use]
+    pub fn camera_entity(&self) -> Option<i32> {
+        self.core.camera
+    }
+
     shared_getters!(game_mode, own_state, item_cooldowns);
 
     /// Abilities as the server sent them.

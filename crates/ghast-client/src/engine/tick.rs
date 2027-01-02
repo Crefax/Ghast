@@ -107,6 +107,9 @@ impl<S: Sim> Engine<S> {
         } else {
             movement(c, &mut self.sim);
         }
+        if c.rare {
+            camera_moves(c, first);
+        }
         c.hands.count_use_tick();
         remember_sent(c, first);
         c.swings += count_swings(&c.out);
@@ -350,7 +353,7 @@ fn server_silence(c: &mut Core, now: Instant) -> Option<Duration> {
 /// ([`Sim::take_news`]), skipped while the sim has no news ([`Sim::has_news`]).
 #[inline(always)]
 fn screens_tick<S: Sim>(c: &mut Core, sim: &mut S) {
-    debug_assert_eq!(c.rare, c.screens.takes_buttons() || c.dead);
+    debug_assert_eq!(c.rare, c.rare_now());
     if sim.has_news() {
         let slept = sim.take_news(&mut c.pose);
         if c.rare || slept.is_some() {
@@ -486,6 +489,19 @@ fn player_removed(c: &Core) -> bool {
         20
     };
     c.dead && c.death_ticks > last
+}
+
+/// `ClientPlayerEntity.sendMovementPackets` while the player looks through another entity
+/// (`isCamera()`): the sprint and sneak changes (26.x: the input) go out, no movement packet. The
+/// server keeps the spectator at the entity and teleports it when that ends.
+#[cold]
+#[inline(never)]
+fn camera_moves(c: &mut Core, first: usize) {
+    if c.camera.is_some() {
+        let own = c.out.split_off(first);
+        let other = |o: &Outbound| !matches!(o, Outbound::Move(_));
+        c.out.extend(own.into_iter().filter(other));
+    }
 }
 
 /// What goes on of [`movement`] without the player.
