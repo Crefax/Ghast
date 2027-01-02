@@ -370,9 +370,10 @@ fn press_at(
         e.note_inbound(t);
         let mut b = Script(|ctx: &mut TickContext<'_>| {
             ctx.set_aim(0.0, pitch);
-            let mut keys = crate::common::Controls::default();
-            keys.sneak = sneak;
-            ctx.set_controls(keys);
+            ctx.set_controls(crate::common::Controls {
+                sneak,
+                ..Default::default()
+            });
             ctx.set_buttons(Buttons {
                 left: false,
                 right: k == 29,

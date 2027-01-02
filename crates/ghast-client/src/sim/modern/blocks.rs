@@ -164,7 +164,8 @@ impl ModernSim {
             let other = self.world.block_state(at.x, at.y, at.z)?;
             let pair =
                 other.block().name().ends_with("_door") && other.get(P::Half) != s.get(P::Half);
-            Some((at, to.with(P::Half, other.get(P::Half)?)?)).filter(|_| pair)
+            let to = to.with(P::Half, other.get(P::Half)?)?;
+            pair.then_some((at, to))
         });
         [Some((p.pos, to)), half.flatten()]
     }
